@@ -1,5 +1,12 @@
 # Fix log
 
+## 2026-12-09 A value with a line break written over two lines
+
+Symptom: KeyValues.formatted wrote "one\r\ntwo" as a raw carriage return and line feed inside the quotes, so the value spread over two lines of the file and a line-based reader saw a broken pair.
+Cause: escaped(_:) walked the String by Character; "\r\n" is one Character in Swift, so it matched neither "\n" nor anything else, and a lone "\r" had no case at all.
+Fix: escaped(_:) walks unicodeScalars and escapes \r as well as \\, \", \n and \t.
+Rule: When escaping text for a file format, switch over Unicode scalars, never Characters: a grapheme cluster such as "\r\n" hides the scalars the format cares about.
+
 ## 2026-12-09 Signed out but the app said signed in
 
 Symptom: with a connection_log.txt holding one byte that isn't UTF-8, isSignedIn said true after Steam had ended its session signed out ([U:1:0]), so a game started through Steam never opened.

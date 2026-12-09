@@ -94,6 +94,16 @@ struct KeyValuesTests {
         #expect(value.formatted.contains("\"path\"\t\t\"C:\\\\Games \\\"quoted\\\"\""))
     }
 
+    @Test func formattedKeepsCarriageReturnsOnOneLine() {
+        // "\r\n" is one Character in Swift, so a per-Character escape missed it.
+        let value: KeyValues = .block([("note", .text("one\r\ntwo\rthree")), ("next", .text("1"))])
+        let text = value.formatted
+        #expect(!text.contains("\r"))
+        #expect(text.contains("\"note\"\t\t\"one\\r\\ntwo\\rthree\""))
+        #expect(text.split(separator: "\n").count == 2)
+        #expect(KeyValues.parse(text) == value)
+    }
+
     @Test func settingReplacesOrAdds() {
         let value = KeyValues.parse(#""a" "1" "b" "2""#)
         #expect(value.setting("A", to: .text("9"))["a"]?.string == "9")

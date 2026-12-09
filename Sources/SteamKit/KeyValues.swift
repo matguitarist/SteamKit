@@ -72,7 +72,7 @@ public indirect enum KeyValues: Sendable, Equatable {
 
     // MARK: - Writing
 
-    /// The text Steam would write: tab-indented, quoted, with `\\`, `\"`, `\n` and `\t` escaped.
+    /// The text Steam would write: tab-indented, quoted, with `\\`, `\"`, `\n`, `\r` and `\t` escaped.
     /// A `.block` at the top writes its pairs; parse(formatted) gives the same value back.
     public var formatted: String {
         var out = ""
@@ -94,18 +94,20 @@ public indirect enum KeyValues: Sendable, Equatable {
         }
     }
 
+    /// By Unicode scalar, not Character: "\r\n" is one Character and would slip past "\n".
     private static func escaped(_ text: String) -> String {
-        var out = ""
-        for character in text {
-            switch character {
-            case "\\": out += "\\\\"
-            case "\"": out += "\\\""
-            case "\n": out += "\\n"
-            case "\t": out += "\\t"
-            default: out.append(character)
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\\": out.append(contentsOf: #"\\"#.unicodeScalars)
+            case "\"": out.append(contentsOf: #"\""#.unicodeScalars)
+            case "\n": out.append(contentsOf: #"\n"#.unicodeScalars)
+            case "\r": out.append(contentsOf: #"\r"#.unicodeScalars)
+            case "\t": out.append(contentsOf: #"\t"#.unicodeScalars)
+            default: out.append(scalar)
             }
         }
-        return out
+        return String(out)
     }
 
     // MARK: - Parser
