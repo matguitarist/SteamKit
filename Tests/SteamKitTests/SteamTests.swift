@@ -210,6 +210,27 @@ struct InstalledGamesTests {
         #expect(fake.steam.installFolder(appID: "413150") == nil)
     }
 
+    @Test func lookupsTakeTheFirstConnectedLibrary() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        try fake.fixture.addLibrary(fake.drive)
+        try fake.fixture.addLibrary(fake.scratch.url("Gone/SteamLibrary"), connected: false)
+        let first = try fake.fixture.install(appID: "367520", name: "Hollow Knight", buildID: "1")
+        try fake.fixture.install(appID: "367520", name: "Hollow Knight", buildID: "2", in: fake.drive)
+        let stardew = try fake.fixture.install(appID: "413150", name: "Stardew Valley", in: fake.drive)
+        try fake.fixture.install(appID: "1086940", name: "Baldur's Gate 3", installDir: "Baldurs Gate 3", stateFlags: 1026)
+        let steam = fake.steam
+        #expect(steam.app(id: "367520")?.buildID == "1")
+        #expect(steam.app(installDir: "HOLLOW KNIGHT")?.buildID == "1")
+        #expect(steam.installFolder(appID: "367520") == first)
+        #expect(steam.installFolder(appID: "413150") == stardew)
+        #expect(steam.installFolder(named: "Stardew Valley") == stardew)
+        #expect(steam.app(installDir: "Baldurs Gate 3")?.id == "1086940")
+        #expect(steam.apps().map(\.id) == ["1086940", "367520", "413150"])
+        #expect(steam.games().map(\.id) == ["367520", "413150"])
+        #expect(steam.app(id: "999") == nil && steam.app(installDir: "Nothing") == nil)
+    }
+
     @Test func aFolderCopiedInWithoutAManifestIsFoundByName() throws {
         let fake = try FakeSteam()
         defer { fake.scratch.clean() }
