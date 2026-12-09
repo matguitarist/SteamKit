@@ -12,9 +12,19 @@ public enum SteamStore {
     }
 
     /// `GetItems` with the assets: the library pictures, whose file names are content hashes
-    /// for newer games, so they can't be guessed.
+    /// for newer games, so they can't be guessed. The request is built as JSON, so any text in
+    /// the ID, language or country stays one value; an ID that isn't a number is sent as text,
+    /// which the store answers with no item.
     public static func assetsURL(appID: String, language: String = "english", country: String = "US") -> URL {
-        let request = #"{"ids":[{"appid":\#(appID)}],"context":{"language":"\#(language)","country_code":"\#(country)"},"data_request":{"include_assets":true}}"#
+        let id = appID.trimmingCharacters(in: .whitespaces)
+        let object: [String: Any] = [
+            "ids": [["appid": UInt32(id).map { $0 as Any } ?? id]],
+            "context": ["language": language, "country_code": country],
+            "data_request": ["include_assets": true],
+        ]
+        // Strings, numbers and booleans in dictionaries and arrays always serialize.
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        let request = String(decoding: data, as: UTF8.self)
         var components = URLComponents(string: "https://api.steampowered.com/IStoreBrowseService/GetItems/v1")!
         components.queryItems = [URLQueryItem(name: "input_json", value: request)]
         return components.url!

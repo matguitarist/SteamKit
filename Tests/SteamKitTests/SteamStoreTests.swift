@@ -76,6 +76,25 @@ struct SteamStoreTests {
         #expect(SteamStore.classicLogoURL(appID: "1").absoluteString.hasSuffix("/steam/apps/1/logo.png"))
     }
 
+    @Test func assetsRequestIsValidJSONWhateverTheInput() throws {
+        func request(_ url: URL) throws -> [String: Any] {
+            let json = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "input_json" }?.value
+            let text = try #require(json)
+            let object = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            return try #require(object as? [String: Any])
+        }
+        let plain = try request(SteamStore.assetsURL(appID: " 367520 ", language: "french", country: "CA"))
+        #expect((plain["ids"] as? [[String: Any]])?.first?["appid"] as? Int == 367520)
+        #expect((plain["context"] as? [String: Any])?["language"] as? String == "french")
+        #expect((plain["context"] as? [String: Any])?["country_code"] as? String == "CA")
+        // An ID or language with JSON in it stays one value and adds nothing to the request.
+        let hostile = try request(SteamStore.assetsURL(appID: #"1}],"x":{"y":[{"appid":2"#, language: #"en","country_code":"ZZ"#))
+        #expect((hostile["ids"] as? [[String: Any]])?.count == 1)
+        #expect(hostile["x"] == nil)
+        #expect((hostile["context"] as? [String: Any])?["country_code"] as? String == "US")
+        #expect((hostile["context"] as? [String: Any])?["language"] as? String == #"en","country_code":"ZZ"#)
+    }
+
     @Test func languages() {
         #expect(SteamStore.language(for: "fr") == "french")
         #expect(SteamStore.language(for: "fr-CA") == "french")
