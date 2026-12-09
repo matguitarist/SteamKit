@@ -269,6 +269,25 @@ struct SteamUserTests {
         #expect(!fake.steam.isSignedIn)
     }
 
+    @Test func aConnectionLogWithBytesThatArentUTF8StillSaysSignedOut() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        try fake.fixture.signIn()
+        let logs = fake.root.appending(path: "logs")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        // A long log whose middle has a byte that isn't UTF-8, ending signed out.
+        var log = Data(String(repeating: "[2026-11-24 06:00:56] [Logged On, 4, 15] [U:1:72413117] ok\n", count: 20_000).utf8)
+        log.append(contentsOf: [0xFF, 0xFE, 0x0A])
+        log.append(Data(String(repeating: "[2026-11-24 06:00:57] [Connecting, 0, 0] nothing\n", count: 100).utf8))
+        log.append(Data("[2026-11-25 10:00:00] [Logged Off, 0, 0] [U:1:0] Log session ended\n".utf8))
+        try log.write(to: logs.appending(path: "connection_log.txt"))
+        #expect(!fake.steam.isSignedIn)
+        // Only the end is read.
+        let tail = try #require(Steam.tail(of: logs.appending(path: "connection_log.txt"), bytes: 70))
+        #expect(tail.hasSuffix("[U:1:0] Log session ended\n") && !tail.contains("72413117"))
+        #expect(Steam.tail(of: logs.appending(path: "missing.txt"), bytes: 70) == nil)
+    }
+
     @Test func readsHowTheLastSessionEnded() {
         let replaced = """
         [2026-11-24 06:00:56] [Logged On, 4, 15] [U:1:72413117] RecvMsgClientLogOnResponse() : processing complete

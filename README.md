@@ -87,7 +87,7 @@ app.manifest["AppState"]?["InstalledDepots"]   // anything else in the file
 
 ```swift
 steam.users()             // loginusers.vdf, the most recent first: id, accountName, personaName, accountID
-steam.isSignedIn          // a remembered account, and the last session didn't end signed out
+steam.isSignedIn          // a remembered account, and the last session didn't end signed out (end of connection_log.txt)
 steam.userdataFolders()   // userdata/<account ID>, one per account
 steam.userdataFolder(accountID: user.accountID!)
 ```

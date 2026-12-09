@@ -50,8 +50,23 @@ extension Steam {
     /// opens, so an app asks the person to sign in first.
     public var isSignedIn: Bool {
         guard users().contains(where: \.remembersPassword) else { return false }
-        let log = try? String(contentsOf: root.appending(path: "logs/connection_log.txt"), encoding: .utf8)
+        let log = Self.tail(of: root.appending(path: "logs/connection_log.txt"), bytes: Self.connectionLogTail)
         return !(log.map(Self.lastSessionSignedOut) ?? false)
+    }
+
+    /// How much of the end of connection_log.txt is read: it grows for as long as Steam is
+    /// installed, and only its last session matters.
+    static let connectionLogTail = 256 * 1024
+
+    /// The last `bytes` of a file as text, bytes that aren't UTF-8 read as U+FFFD; nil when it
+    /// can't be opened.
+    static func tail(of url: URL, bytes: Int) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return nil }
+        let start = end > UInt64(bytes) ? end - UInt64(bytes) : 0
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// The connection log's last account is [U:1:0]: Steam ended its last session with nobody

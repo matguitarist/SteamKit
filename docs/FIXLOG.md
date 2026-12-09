@@ -1,5 +1,12 @@
 # Fix log
 
+## 2026-12-09 Signed out but the app said signed in
+
+Symptom: with a connection_log.txt holding one byte that isn't UTF-8, isSignedIn said true after Steam had ended its session signed out ([U:1:0]), so a game started through Steam never opened.
+Cause: the log was read with String(contentsOf:encoding: .utf8), which fails on any bad byte; the nil was read as "didn't sign out". It also loaded the whole log, which grows forever.
+Fix: Steam.tail(of:bytes:) reads the last 256 KB and decodes it with String(decoding:as: UTF8.self) before lastSessionSignedOut.
+Rule: Read files another program writes with lenient decoding, never a strict one that turns one bad byte into "no file"; for an append-only log read only the end you need.
+
 ## 2026-12-09 A store request broke on an app ID with quotes or braces
 
 Symptom: SteamStore.assetsURL(appID: #"1}],"x":{"#) gave an input_json the store can't parse, and text in the ID or language could add fields to the request.
