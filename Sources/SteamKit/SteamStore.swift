@@ -174,14 +174,27 @@ public enum SteamStore {
 
     /// A date as the store writes it for its English page ("16 Jul, 2026", "Jul 16, 2026",
     /// "16 July, 2026"); nil for just a year, "Coming soon" or "Q3 2026".
+    /// Safe from any thread; the formatters are made once.
     public static func releaseDate(_ text: String) -> Date? {
+        releaseDateFormatters.date(from: text.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static let releaseDateFormatters = ReleaseDateFormatters()
+}
+
+/// The store's four English date formats, made once (a DateFormatter is slow to make) and used
+/// under a lock, so `releaseDate` can be called from any thread.
+private final class ReleaseDateFormatters: @unchecked Sendable {
+    private let lock = NSLock()
+    private let formatters: [DateFormatter] = ["d MMM, yyyy", "MMM d, yyyy", "d MMMM, yyyy", "MMMM d, yyyy"].map { format in
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
-        for format in ["d MMM, yyyy", "MMM d, yyyy", "d MMMM, yyyy", "MMMM d, yyyy"] {
-            formatter.dateFormat = format
-            if let date = formatter.date(from: text.trimmingCharacters(in: .whitespaces)) { return date }
-        }
-        return nil
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    func date(from text: String) -> Date? {
+        lock.withLock { formatters.lazy.compactMap { $0.date(from: text) }.first }
     }
 }
