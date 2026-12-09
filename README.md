@@ -58,7 +58,8 @@ let everything = steam.apps()             // every manifest, any state
 let bg3 = steam.app(id: "1086940")
 let folder = steam.installFolder(appID: "413150")          // only when the folder is there
 let byName = steam.installFolder(named: "Stardew Valley")  // even without a manifest
-let mine = Steam.app(containing: gameFolder)               // the app a folder is inside
+let mine = steam.app(containing: gameFolder)               // the app a folder is inside, in Steam's libraries
+let anywhere = Steam.app(containing: gameFolder)           // any steamapps/common, whatever Steam lists
 ```
 
 Every read is a few small files: call these off the main actor. Each app appears once (the first library wins); a
@@ -145,7 +146,7 @@ other backslash stays, so a Windows path written by hand keeps it. Binary KeyVal
 let fixture = try SteamFixture(root: tmp.appending(path: "Steam"))
 try fixture.addLibrary(tmp.appending(path: "Drive"), label: "Games")
 try fixture.addLibrary(URL(fileURLWithPath: "/Volumes/Gone/SteamLibrary"), connected: false)
-try fixture.install(appID: "413150", name: "Stardew Valley", in: tmp.appending(path: "Drive"))
+try fixture.install(appID: "413150", name: "Stardew Valley", in: tmp.appending(path: "Drive"))  // adds Drive if needed
 try fixture.install(appID: "1086940", name: "Baldur's Gate 3", stateFlags: 1026)    // still downloading
 try fixture.signIn(accountName: "player")
 let steam = fixture.steam

@@ -119,8 +119,26 @@ public struct Steam: Sendable {
     }
 
     /// The app whose install folder holds `folder` (".../steamapps/common/Stardew Valley/Contents/MacOS"),
-    /// from the manifest next to it. Nil when the folder isn't inside a Steam library or nothing
-    /// there names it.
+    /// in one of this Steam's connected libraries (`libraries()`, so `mapPath` applies), ignoring
+    /// case. Nil when the folder isn't inside one of them or no manifest there names it.
+    public func app(containing folder: URL) -> SteamApp? {
+        let parts = folder.standardizedFileURL.pathComponents
+        for library in libraries() where library.isReachable {
+            let common = library.common.standardizedFileURL.pathComponents
+            guard parts.count > common.count,
+                  zip(common, parts).allSatisfy({ $0.caseInsensitiveCompare($1) == .orderedSame }) else { continue }
+            let installDir = parts[common.count]
+            if let app = library.manifests().first(where: { $0.installDir.caseInsensitiveCompare(installDir) == .orderedSame }) {
+                return app
+            }
+        }
+        return nil
+    }
+
+    /// The app whose install folder holds `folder`, from the manifest next to it, in any folder
+    /// named `steamapps/common`, whatever Steam lists: it ignores `root` and `mapPath`. Prefer
+    /// `Steam(root:mapPath:).app(containing:)`, which only answers for Steam's own libraries. Nil when
+    /// the folder isn't under `steamapps/common/<folder>` or nothing there names it.
     public static func app(containing folder: URL) -> SteamApp? {
         let parts = folder.standardizedFileURL.pathComponents
         guard let at = parts.lastIndex(where: { $0.caseInsensitiveCompare("steamapps") == .orderedSame }),

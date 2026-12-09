@@ -1,5 +1,12 @@
 # Fix log
 
+## 2026-12-09 The game a folder is in, found in a library Steam doesn't use
+
+Symptom: Steam.app(containing:) named a game for a folder in a backup copy of a library that Steam doesn't list, and gave the same answer whatever Steam(root:mapPath:) the app had set up.
+Cause: it was static: it read the manifests of whatever folder sat above "steamapps/common" in the path, never Steam's libraries, so root and mapPath couldn't apply.
+Fix: an instance Steam.app(containing:) looks only in libraries() (mapped, connected), comparing path components case-insensitively; the static one stays for any folder and says so.
+Rule: A lookup that answers about "Steam's" (or any service's) data goes through the configured instance, never a static shortcut that rebuilds the location from a path.
+
 ## 2026-12-09 A fake game on a second drive was missing from the fake Steam
 
 Symptom: SteamFixture.install(appID:name:in: drive) without addLibrary(drive) first wrote the manifest and folder, but libraries() didn't list the drive and games() didn't show the game, with no error.

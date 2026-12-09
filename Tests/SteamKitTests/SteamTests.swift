@@ -232,6 +232,43 @@ struct InstalledGamesTests {
         #expect(Steam.app(containing: fake.root.appending(path: "steamapps/common/Other")) == nil)
     }
 
+    @Test func findsTheAppAFolderIsInOnlyInSteamsOwnLibraries() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        try fake.fixture.addLibrary(fake.drive)
+        let folder = try fake.fixture.install(appID: "413150", name: "Stardew Valley", in: fake.drive)
+        let inside = folder.appending(path: "Contents/MacOS", directoryHint: .isDirectory)
+        #expect(fake.steam.app(containing: inside)?.id == "413150")
+        #expect(fake.steam.app(containing: inside)?.library.standardizedFileURL == fake.drive.standardizedFileURL)
+        #expect(fake.steam.app(containing: fake.drive) == nil)
+        // A backup copy of a library that this Steam doesn't list.
+        let backup = try SteamFixture(root: fake.scratch.url("Backup"))
+        let copy = try backup.install(appID: "367520", name: "Hollow Knight")
+        #expect(Steam.app(containing: copy)?.id == "367520")
+        #expect(fake.steam.app(containing: copy) == nil)
+    }
+
+    @Test func findsTheAppAFolderIsInThroughTheAppsPathRule() throws {
+        let scratch = try Scratch()
+        defer { scratch.clean() }
+        let bottle = scratch.url("Bottle")
+        try scratch.folder("Bottle/drive_c/Steam/steamapps")
+        try scratch.folder("Bottle/drive_c/Games/steamapps/common/Hollow Knight/hollow_knight_Data")
+        try scratch.write("Bottle/drive_c/Steam/steamapps/libraryfolders.vdf", #"""
+        "libraryfolders" { "0" { "path" "C:\\Steam" } "1" { "path" "C:\\Games" } }
+        """#)
+        try scratch.write("Bottle/drive_c/Games/steamapps/appmanifest_367520.acf", #"""
+        "AppState" { "appid" "367520" "name" "Hollow Knight" "installdir" "Hollow Knight" "StateFlags" "4" }
+        """#)
+        let steam = Steam(root: bottle.appending(path: "drive_c/Steam")) { path in
+            guard path.hasPrefix(#"C:\"#) else { return nil }
+            return bottle.appending(path: "drive_c/" + path.dropFirst(3).replacingOccurrences(of: #"\"#, with: "/"))
+        }
+        let inside = scratch.url("Bottle/drive_c/Games/steamapps/common/hollow knight/hollow_knight_Data")
+        #expect(steam.app(containing: inside)?.id == "367520")
+        #expect(steam.app(containing: scratch.url("Bottle/drive_c/Games/steamapps/common/Other")) == nil)
+    }
+
     @Test func findsTheMacApp() throws {
         let scratch = try Scratch()
         defer { scratch.clean() }

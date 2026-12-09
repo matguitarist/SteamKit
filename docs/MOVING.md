@@ -139,7 +139,8 @@ Tests: `SteamGameTests.readsAnUpToDateGame` and `noticesAWaitingUpdate` move her
 `findsSteamLibrariesAndApps` and `normalizesWhatTheUserPicked` stay.
 
 Behaviour to watch:
-- `Steam.app(containing:)` finds the manifest whose `installdir` is the folder under `steamapps/common`, not
+- `Steam.app(containing:)` (static) reads any `steamapps/common` folder; `Steam(root:).app(containing:)` answers
+  only for Steam's own libraries (with the app's `mapPath`). Either finds the manifest whose `installdir` is the folder under `steamapps/common`, not
   `appmanifest_413150.acf` by name. Same answer for Stardew Valley; a renamed install folder no longer matches.
 - Starseed's parser took the first `"key" "value"` line anywhere (a nested `buildid` could win) and only
   unescaped `\\`; SteamKit reads the real structure, all escapes, one-line files and CRLF.
