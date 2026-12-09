@@ -122,6 +122,20 @@ struct SteamStoreTests {
         #expect(SteamStore.language(for: "id-ID") == "indonesian")
     }
 
+    @Test func readsTheSameDateFromManyThreadsAtOnce() async {
+        let expected = Date(timeIntervalSince1970: 1_487_894_400) // 24 Feb 2017, UTC
+        let texts = ["Feb 24, 2017", "24 Feb, 2017", "24 February, 2017", "February 24, 2017", " Feb 24, 2017 "]
+        let results = await withTaskGroup(of: [Date?].self) { group in
+            for _ in 0..<64 { group.addTask { texts.map(SteamStore.releaseDate) } }
+            var all: [[Date?]] = []
+            for await result in group { all.append(result) }
+            return all
+        }
+        #expect(results.count == 64)
+        #expect(results.allSatisfy { $0 == Array(repeating: expected, count: texts.count) })
+        #expect(SteamStore.releaseDate("Coming soon") == nil)
+    }
+
     @Test func readsBothDateOrders() {
         #expect(SteamStore.releaseDate("Feb 24, 2017") != nil)
         #expect(SteamStore.releaseDate("24 Feb, 2017") != nil)
