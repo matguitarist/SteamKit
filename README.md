@@ -110,6 +110,8 @@ Steam passes no arguments or environment to a game it starts: an app that needs 
 ## The store
 
 ```swift
+// language(for:) maps a code to Steam's name: "fr-CA" → french, "zh-HK" → tchinese, "es-MX"/"es-419" → latam,
+// "pt-BR" → brazilian, "ar" → arabic, "id" → indonesian; english for one Steam doesn't have.
 let data = try await fetch(SteamStore.detailsURL(appID: id, language: SteamStore.language(for: "fr")))
 if let details = SteamStore.details(from: data, appID: id) {
     details.shortDescription   // the store's text: HTML tags and entities are the app's to clean

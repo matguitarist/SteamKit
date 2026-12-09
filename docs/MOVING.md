@@ -111,7 +111,8 @@ Behaviour to watch:
 - `SteamApp.macApp(in:)` also finds the folder itself (`Contents/MacOS`) and `.app`s up to three folders down;
   Hangar's looked only at the top level. A Steam game with launch options now opens a deeper app instead of failing.
 - `SteamStore.language(for:)` knows more languages, reads `fr-CA`, and gives `brazilian` for `pt-BR`,
-  `tchinese` for `zh-Hant`/`zh-TW` (Hangar gave `portuguese` and `schinese`).
+  `tchinese` for `zh-Hant`/`zh-TW`/`zh-HK`/`zh-MO` (Hangar gave `portuguese` and `schinese`), `latam` for
+  `es-419` and Spanish of the Americas, and knows `arabic` and `indonesian`.
 - `SteamStore.assets` also reads `.logo` and `.header`; Hangar ignores them.
 - A backslash that isn't an escape now stays.
 

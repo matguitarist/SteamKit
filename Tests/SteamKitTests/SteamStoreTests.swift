@@ -105,6 +105,23 @@ struct SteamStoreTests {
         #expect(SteamStore.language(for: "xx") == "english")
     }
 
+    @Test func regionalChineseSpanishArabicAndIndonesian() {
+        #expect(SteamStore.language(for: "zh-HK") == "tchinese")
+        #expect(SteamStore.language(for: "zh_MO") == "tchinese")
+        #expect(SteamStore.language(for: "zh-Hant-HK") == "tchinese")
+        #expect(SteamStore.language(for: "zh-Hans-HK") == "schinese")
+        #expect(SteamStore.language(for: "zh-CN") == "schinese")
+        #expect(SteamStore.language(for: "es-419") == "latam")
+        #expect(SteamStore.language(for: "es-MX") == "latam")
+        #expect(SteamStore.language(for: "es_AR") == "latam")
+        #expect(SteamStore.language(for: "es-ES") == "spanish")
+        #expect(SteamStore.language(for: "es") == "spanish")
+        #expect(SteamStore.language(for: "ar") == "arabic")
+        #expect(SteamStore.language(for: "ar-SA") == "arabic")
+        #expect(SteamStore.language(for: "id") == "indonesian")
+        #expect(SteamStore.language(for: "id-ID") == "indonesian")
+    }
+
     @Test func readsBothDateOrders() {
         #expect(SteamStore.releaseDate("Feb 24, 2017") != nil)
         #expect(SteamStore.releaseDate("24 Feb, 2017") != nil)

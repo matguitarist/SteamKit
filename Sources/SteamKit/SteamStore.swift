@@ -41,20 +41,38 @@ public enum SteamStore {
     }
 
     /// Steam's name for a language ("french") from a language code ("fr", "fr-CA"); "english" for
-    /// one it doesn't have.
+    /// one it doesn't have. Traditional Chinese for zh-Hant, Taiwan, Hong Kong and Macao; Latin
+    /// American Spanish (`latam`) for es-419 and the Americas; Brazilian Portuguese for pt-BR.
     public static func language(for code: String) -> String {
-        let base = code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
-        if base == "zh" { return code.lowercased().contains("hant") || code.lowercased().hasSuffix("tw") ? "tchinese" : "schinese" }
-        if base == "pt", code.lowercased().hasSuffix("br") { return "brazilian" }
-        return languages[base] ?? "english"
+        let parts = code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).map(String.init)
+        let base = parts.first ?? ""
+        let script = parts.dropFirst().first { $0.count == 4 }
+        let region = parts.dropFirst().first { $0.count == 2 || ($0.count == 3 && $0.allSatisfy(\.isNumber)) }
+        switch base {
+        case "zh":
+            if let script { return script == "hant" ? "tchinese" : "schinese" }
+            return ["tw", "hk", "mo"].contains(region ?? "") ? "tchinese" : "schinese"
+        case "pt" where region == "br":
+            return "brazilian"
+        case "es" where region.map(latinAmerica.contains) == true:
+            return "latam"
+        default:
+            return languages[base] ?? "english"
+        }
     }
+
+    /// Regions whose Spanish Steam calls `latam`: Latin America (419) and the Spanish-speaking Americas.
+    static let latinAmerica: Set<String> = [
+        "419", "mx", "ar", "bo", "cl", "co", "cr", "cu", "do", "ec", "gt", "hn", "ni", "pa", "pe", "pr", "py",
+        "sv", "us", "uy", "ve",
+    ]
 
     static let languages = [
         "en": "english", "fr": "french", "de": "german", "es": "spanish", "it": "italian", "ja": "japanese",
         "pt": "portuguese", "nl": "dutch", "pl": "polish", "ru": "russian", "ko": "koreana", "sv": "swedish",
         "da": "danish", "fi": "finnish", "no": "norwegian", "nb": "norwegian", "tr": "turkish", "uk": "ukrainian",
         "cs": "czech", "hu": "hungarian", "el": "greek", "ro": "romanian", "th": "thai", "vi": "vietnamese",
-        "bg": "bulgarian",
+        "bg": "bulgarian", "ar": "arabic", "id": "indonesian",
     ]
 
     // MARK: - Answers
