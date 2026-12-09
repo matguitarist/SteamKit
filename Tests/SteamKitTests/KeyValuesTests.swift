@@ -62,6 +62,12 @@ struct KeyValuesTests {
         #expect(KeyValues.parse(deep)["after"]?.string == "yes")
     }
 
+    @Test func deepBlocksWithNoKeyDontExhaustTheStack() {
+        let deep = String(repeating: "{", count: 100_000) + String(repeating: "}", count: 100_000) + #" "after" "yes""#
+        #expect(KeyValues.parse(deep)["after"]?.string == "yes")
+        #expect(KeyValues.parse(String(repeating: "{", count: 100_000)) == .block([]))
+    }
+
     @Test func theFirstOfTwoKeysWins() {
         let vdf = KeyValues.parse(#""a" "1" "A" "2""#)
         #expect(vdf["a"]?.string == "1")

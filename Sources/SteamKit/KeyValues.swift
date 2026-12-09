@@ -127,8 +127,12 @@ public indirect enum KeyValues: Sendable, Equatable {
                     if depth > 0 { return pairs }
                     // A stray brace at the top: skip it and keep reading.
                 case .open:
-                    // A block with no key: read past it.
-                    _ = block(depth: depth + 1)
+                    // A block with no key: read past it, without going deeper past maxDepth.
+                    if depth >= Self.maxDepth {
+                        skipBlock()
+                    } else {
+                        _ = block(depth: depth + 1)
+                    }
                 case .text(let key):
                     switch next() {
                     case .text(let value)?:
