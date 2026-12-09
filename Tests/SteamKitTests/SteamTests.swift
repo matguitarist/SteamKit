@@ -180,6 +180,20 @@ struct InstalledGamesTests {
         #expect(games[1].library.standardizedFileURL == fake.drive.standardizedFileURL)
     }
 
+    @Test func installingIntoALibraryThatWasntAddedListsIt() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        try fake.fixture.install(appID: "413150", name: "Stardew Valley", sizeOnDisk: 42, in: fake.drive)
+        let libraries = fake.steam.libraries()
+        #expect(libraries.map(\.folder.standardizedFileURL) == [fake.root.standardizedFileURL, fake.drive.standardizedFileURL])
+        #expect(libraries.last?.apps == ["413150": 42])
+        #expect(fake.steam.games().map(\.id) == ["413150"])
+        // Installing again into it doesn't list it twice.
+        try fake.fixture.install(appID: "367520", name: "Hollow Knight", in: fake.drive)
+        #expect(fake.steam.libraries().count == 2)
+        #expect(fake.steam.libraries().last?.apps.keys.sorted() == ["367520", "413150"])
+    }
+
     @Test func findsAnAppAndItsFolder() throws {
         let fake = try FakeSteam()
         defer { fake.scratch.clean() }

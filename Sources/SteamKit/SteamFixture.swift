@@ -34,7 +34,7 @@ public struct SteamFixture: Sendable {
     }
 
     /// Writes `appmanifest_<id>.acf` in a library (Steam's own by default), lists the app in
-    /// libraryfolders.vdf, and makes its install folder, with an empty Mac app in it when
+    /// libraryfolders.vdf (adding the library there first when it isn't listed yet), and makes its install folder, with an empty Mac app in it when
     /// `macApp` is true or a Windows .exe when false. Returns the install folder.
     @discardableResult
     public func install(appID: String, name: String, installDir: String? = nil, stateFlags: Int = 4,
@@ -59,9 +59,15 @@ public struct SteamFixture: Sendable {
             try Data("MZ".utf8).write(to: folder.appending(path: "\(dir).exe"))
         }
         let libraryPath = library.standardizedFileURL.path(percentEncoded: false)
+        func isLibrary(_ entry: KeyValues) -> Bool {
+            (entry["path"]?.string).map { URL(fileURLWithPath: $0).standardizedFileURL.path(percentEncoded: false) } == libraryPath
+        }
+        // A library that was never added is listed first, as Steam lists every library it installs into.
+        let listed = (KeyValues.read(libraryFile)?["libraryfolders"]?.pairs ?? []).contains { isLibrary($0.value) }
+        if !listed { try addLibrary(library) }
         try updateLibraries { list in
             var list = list
-            for (key, entry) in list.pairs where (entry["path"]?.string).map({ URL(fileURLWithPath: $0).standardizedFileURL.path(percentEncoded: false) }) == libraryPath {
+            for (key, entry) in list.pairs where isLibrary(entry) {
                 let apps = (entry["apps"] ?? .block([])).setting(appID, to: .text(String(sizeOnDisk)))
                 list = list.setting(key, to: entry.setting("apps", to: apps))
             }

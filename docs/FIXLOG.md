@@ -1,5 +1,12 @@
 # Fix log
 
+## 2026-12-09 A fake game on a second drive was missing from the fake Steam
+
+Symptom: SteamFixture.install(appID:name:in: drive) without addLibrary(drive) first wrote the manifest and folder, but libraries() didn't list the drive and games() didn't show the game, with no error.
+Cause: install only updated the libraryfolders.vdf entry whose path matched the library; when none matched, the loop ran zero times and nothing said so.
+Fix: install adds the library with addLibrary(_:) when libraryfolders.vdf doesn't list it, then lists the app in it.
+Rule: An update that finds nothing to update must either create what's missing or fail loudly; never let an empty match be a silent success.
+
 ## 2026-12-09 A value with a line break written over two lines
 
 Symptom: KeyValues.formatted wrote "one\r\ntwo" as a raw carriage return and line feed inside the quotes, so the value spread over two lines of the file and a line-based reader saw a broken pair.
