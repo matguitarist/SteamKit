@@ -231,6 +231,35 @@ struct InstalledGamesTests {
         #expect(steam.app(id: "999") == nil && steam.app(installDir: "Nothing") == nil)
     }
 
+    @Test func aScanAnswersLikeSteamAndKeepsWhatItRead() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        try fake.fixture.addLibrary(fake.drive)
+        try fake.fixture.addLibrary(fake.scratch.url("Gone/SteamLibrary"), connected: false)
+        try fake.fixture.install(appID: "367520", name: "Hollow Knight", buildID: "1")
+        try fake.fixture.install(appID: "367520", name: "Hollow Knight", buildID: "2", in: fake.drive)
+        try fake.fixture.install(appID: "413150", name: "Stardew Valley", in: fake.drive)
+        try fake.fixture.install(appID: "228980", name: "Steamworks Common Redistributables", installDir: "Steamworks Shared", macApp: false)
+        let steam = fake.steam
+        let scan = steam.scan()
+        #expect(scan.libraries == steam.libraries())
+        #expect(scan.connectedLibraries.count == 2)
+        #expect(scan.apps == steam.apps())
+        #expect(scan.games == steam.games())
+        for id in ["367520", "413150", "228980", "999"] {
+            #expect(scan.app(id: id) == steam.app(id: id))
+            #expect(scan.installFolder(appID: id) == steam.installFolder(appID: id))
+        }
+        for dir in ["hollow knight", "Stardew Valley", "Nothing"] {
+            #expect(scan.app(installDir: dir) == steam.app(installDir: dir))
+            #expect(scan.installFolder(named: dir) == steam.installFolder(named: dir))
+        }
+        // A game installed after the scan is in the next one only.
+        try fake.fixture.install(appID: "1569580", name: "Blue Prince")
+        #expect(scan.app(id: "1569580") == nil)
+        #expect(steam.scan().app(id: "1569580")?.name == "Blue Prince")
+    }
+
     @Test func aFolderCopiedInWithoutAManifestIsFoundByName() throws {
         let fake = try FakeSteam()
         defer { fake.scratch.clean() }

@@ -58,12 +58,17 @@ let everything = steam.apps()             // every manifest, any state
 let bg3 = steam.app(id: "1086940")
 let folder = steam.installFolder(appID: "413150")          // only when the folder is there
 let byName = steam.installFolder(named: "Stardew Valley")  // even without a manifest
+let scan = steam.scan()                   // libraryfolders.vdf and every manifest, read once
+scan.libraries; scan.connectedLibraries; scan.apps; scan.games
+scan.app(id:); scan.app(installDir:); scan.installFolder(appID:); scan.installFolder(named:)
 let mine = steam.app(containing: gameFolder)               // the app a folder is inside, in Steam's libraries
 let anywhere = Steam.app(containing: gameFolder)           // any steamapps/common, whatever Steam lists
 ```
 
-Every read is a few small files: call these off the main actor. Each app appears once (the first library wins); a
-library that isn't connected is listed but not read, so an app can keep the games on it. Steam's own folder comes
+Every read is a few small files: call these off the main actor. Each call reads them again; an app asking about many
+games scans once and asks the scan (`apps()`, `games()` and `app(installDir:)` are one scan each). Each app appears
+once (the first library wins); a library that isn't connected is listed but not read, so an app can keep the games on
+it. Steam's own folder comes
 first when the file leaves it out; the old `"1" "<path>"` format still reads.
 
 Steam in a CrossOver bottle writes Windows paths; pass the app's own mapping:

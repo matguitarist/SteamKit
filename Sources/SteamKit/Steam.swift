@@ -71,21 +71,17 @@ public struct Steam: Sendable {
 
     /// Every app with a manifest in a connected library, whatever its state (still downloading,
     /// Steam's own tools), each app once (the first library wins), by name.
-    public func apps() -> [SteamApp] {
-        var seen = Set<String>()
-        var apps: [SteamApp] = []
-        for library in libraries() where library.isReachable {
-            for app in library.manifests() where seen.insert(app.id).inserted {
-                apps.append(app)
-            }
-        }
-        return apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
+    public func apps() -> [SteamApp] { scan().apps }
 
     /// The games: fully installed apps that aren't Steam's own tools (redistributables, Proton,
     /// the Linux runtimes), by name.
-    public func games() -> [SteamApp] {
-        apps().filter { $0.isFullyInstalled && !$0.isSteamTool }
+    public func games() -> [SteamApp] { scan().games }
+
+    /// Reads libraryfolders.vdf and every manifest once, for an app that asks several questions
+    /// (a library screen, a lookup per game): ask the scan instead of calling `apps()`,
+    /// `app(installDir:)` and the rest again, which each read the files anew.
+    public func scan() -> SteamScan {
+        SteamScan(libraries: libraries())
     }
 
     /// The app with this ID, if a connected library has its manifest (in any state).
@@ -99,9 +95,7 @@ public struct Steam: Sendable {
     }
 
     /// The app installed in `steamapps/common/<installDir>`, ignoring case.
-    public func app(installDir: String) -> SteamApp? {
-        apps().first { $0.installDir.caseInsensitiveCompare(installDir) == .orderedSame }
-    }
+    public func app(installDir: String) -> SteamApp? { scan().app(installDir: installDir) }
 
     /// The install folder of an app, when its manifest and folder are both there.
     public func installFolder(appID: String) -> URL? {
@@ -151,6 +145,56 @@ public struct Steam: Sendable {
 
     static func exists(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+    }
+}
+
+/// What Steam had installed when `Steam.scan()` read it: its libraries and every manifest in the
+/// connected ones. Its answers match `Steam`'s methods of the same name at that moment; reading the
+/// disk again takes a new scan. Only `installFolder` looks at the disk (whether the folder is there).
+public struct SteamScan: Sendable {
+    /// Every library, as `Steam.libraries()` gives them, connected or not.
+    public let libraries: [SteamLibrary]
+    /// The libraries whose `steamapps` folder was there, in the same order.
+    public let connectedLibraries: [SteamLibrary]
+    /// Every app with a manifest in a connected library, each once (the first library wins), by name.
+    public let apps: [SteamApp]
+    private let byID: [String: SteamApp]
+
+    /// Reads the manifests of `libraries` that are connected.
+    public init(libraries: [SteamLibrary]) {
+        self.libraries = libraries
+        connectedLibraries = libraries.filter(\.isReachable)
+        var byID: [String: SteamApp] = [:]
+        var apps: [SteamApp] = []
+        for library in connectedLibraries {
+            for app in library.manifests() where byID[app.id] == nil {
+                byID[app.id] = app
+                apps.append(app)
+            }
+        }
+        self.byID = byID
+        self.apps = apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Fully installed apps that aren't Steam's own tools, by name.
+    public var games: [SteamApp] { apps.filter { $0.isFullyInstalled && !$0.isSteamTool } }
+
+    /// The app with this ID, in any state.
+    public func app(id: String) -> SteamApp? { byID[id] }
+
+    /// The app installed in `steamapps/common/<installDir>`, ignoring case.
+    public func app(installDir: String) -> SteamApp? {
+        apps.first { $0.installDir.caseInsensitiveCompare(installDir) == .orderedSame }
+    }
+
+    /// The install folder of an app, when its manifest was read and its folder is there now.
+    public func installFolder(appID: String) -> URL? {
+        app(id: appID).map(\.folder).flatMap { Steam.exists($0) ? $0 : nil }
+    }
+
+    /// `steamapps/common/<name>` in the first connected library that has it now, with or without a manifest.
+    public func installFolder(named name: String) -> URL? {
+        connectedLibraries.lazy.map { $0.common.appending(path: name, directoryHint: .isDirectory) }.first(where: Steam.exists)
     }
 }
 

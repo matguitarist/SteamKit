@@ -11,7 +11,8 @@ Shared rules for how every project is laid out and named:
 
 - `Sources/SteamKit/` Foundation only, macOS only:
   - `Steam.swift`: `Steam(root:mapPath:)`, `defaultRoot`, `isInstalled`, `libraries`, `apps`, `games`, `app(id:)`,
-    `app(installDir:)`, `installFolder(appID:)`, `installFolder(named:)`, `app(containing:)` (instance: Steam's libraries; static: any folder); `SteamLibrary`.
+    `app(installDir:)`, `installFolder(appID:)`, `installFolder(named:)`, `app(containing:)` (instance: Steam's
+    libraries; static: any folder), `scan()`; `SteamScan` (one read of libraries and manifests); `SteamLibrary`.
   - `SteamApp.swift`: one appmanifest: fields, `isFullyInstalled`, `isUpdatePending`, `isSteamTool`, `macApp()`.
   - `SteamUser.swift`: `users`, `isSignedIn`, `lastSessionSignedOut`, `userdataFolder(s)`.
   - `SteamLink.swift`: `run`, `libraryPage`, `install`, `storePage`, `webStorePage`.
