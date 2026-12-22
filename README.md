@@ -22,7 +22,7 @@ macOS 14 or later. No SwiftUI, no network: an app fetches the store's answers it
 SwiftPM (`Package.swift`):
 
 ```swift
-.package(url: "https://github.com/matguitarist/SteamKit", from: "0.2.0"),
+.package(url: "https://github.com/matguitarist/SteamKit", from: "0.3.0"),
 // in the app or Kit target:
 .product(name: "SteamKit", package: "SteamKit"),
 ```
@@ -33,7 +33,7 @@ XcodeGen (`project.yml`):
 packages:
   SteamKit:
     url: https://github.com/matguitarist/SteamKit
-    from: 0.2.0
+    from: 0.3.0
 targets:
   App:
     dependencies:
