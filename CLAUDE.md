@@ -15,11 +15,12 @@ Shared rules for how every project is laid out and named:
     libraries; static: any folder), `scan()`; `SteamScan` (one read of libraries and manifests); `SteamLibrary`.
   - `SteamApp.swift`: one appmanifest: fields, `isFullyInstalled`, `isUpdatePending`, `isSteamTool`, `macApp()`.
   - `SteamUser.swift`: `users`, `isSignedIn`, `lastSessionSignedOut`, `userdataFolder(s)`.
+  - `SteamPlaytime.swift`: `playtimes()`, `playtimes(accountID:)`, from `localconfig.vdf`.
   - `SteamLink.swift`: `run`, `libraryPage`, `install`, `storePage`, `webStorePage`.
   - `SteamStore.swift`: `detailsURL`, `assetsURL`, `classicCoverURL`, `classicLogoURL`, `language(for:)`,
     `details(from:)`, `assets(from:)`, `releaseDate`.
   - `KeyValues.swift`: `parse`, `read`, subscript, `string`, `int`, `int64`, `pairs`, `setting`, `formatted`.
-  - `SteamFixture.swift`: a fake Steam folder (`addLibrary`, `install`, `signIn`, `signOut`).
+  - `SteamFixture.swift`: a fake Steam folder (`addLibrary`, `install`, `signIn`, `signOut`, `setPlaytime`).
 - `Tests/SteamKitTests/` Swift Testing, on fake Steam folders under `FileManager.default.temporaryDirectory`
   (`Scratch`, `FakeSteam`).
 - `docs/MOVING.md` what each app drops and the behaviour to watch.

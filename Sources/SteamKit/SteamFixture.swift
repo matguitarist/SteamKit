@@ -95,6 +95,22 @@ public struct SteamFixture: Sendable {
         }
     }
 
+    /// Writes what Steam counted for a game in the account's config/localconfig.vdf, keeping the other games there.
+    public func setPlaytime(appID: String, minutes: Int, lastPlayed: Date? = nil, steamID: String = "76561198000000001") throws {
+        guard let accountID = SteamUser(id: steamID).accountID else { return }
+        let file = steam.userdataFolder(accountID: accountID).appending(path: "config/localconfig.vdf")
+        let path = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]
+        func set(_ value: KeyValues, _ keys: ArraySlice<String>) -> KeyValues {
+            guard let key = keys.first else {
+                return value.setting(appID, to: .block([("LastPlayed", .text(String(Int(lastPlayed?.timeIntervalSince1970 ?? 0)))),
+                                                        ("Playtime", .text(String(minutes)))]))
+            }
+            return value.setting(key, to: set(value[key] ?? .block([]), keys.dropFirst()))
+        }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try write(set(KeyValues.read(file) ?? .block([]), path[...]), to: file)
+    }
+
     /// Ends the connection log with a session that closed signed out.
     public func signOut() throws {
         let logs = root.appending(path: "logs")

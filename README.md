@@ -9,6 +9,7 @@ Starseed's search for Stardew Valley in every library and its "update waiting" c
 - **SteamApp**: one manifest: ID, name, folder, state, build, size, dates; fully installed, update waiting, Steam's own
   tools, the Mac app inside.
 - **SteamUser**: the accounts in `loginusers.vdf`, their `userdata` folders, and whether Steam is signed in.
+- **SteamPlaytime**: the minutes Steam counted for each game and when it was last played, from `localconfig.vdf`.
 - **SteamLink**: `steam://` links that start a game, show it in Steam's library, install it.
 - **SteamStore**: the store's `appdetails` and library pictures (`GetItems`): the requests and how to read the answers.
 - **KeyValues**: Valve's text format, read tolerantly and written back.
@@ -96,7 +97,12 @@ steam.users()             // loginusers.vdf, the most recent first: id, accountN
 steam.isSignedIn          // a remembered account, and the last session didn't end signed out (end of connection_log.txt)
 steam.userdataFolders()   // userdata/<account ID>, one per account
 steam.userdataFolder(accountID: user.accountID!)
+let played = steam.playtimes()["413150"]   // the account signed in last: minutes, seconds, lastPlayed; uninstalled games too
+steam.playtimes(accountID: user.accountID!)
 ```
+
+Steam's playtime covers every computer the account played on: an app that counts its own sessions shows the larger
+of the two, never the sum.
 
 A game started through Steam while Steam waits for a sign-in never opens: check `isSignedIn` first and ask the
 person to open Steam.
@@ -154,6 +160,7 @@ try fixture.addLibrary(URL(fileURLWithPath: "/Volumes/Gone/SteamLibrary"), conne
 try fixture.install(appID: "413150", name: "Stardew Valley", in: tmp.appending(path: "Drive"))  // adds Drive if needed
 try fixture.install(appID: "1086940", name: "Baldur's Gate 3", stateFlags: 1026)    // still downloading
 try fixture.signIn(accountName: "player")
+try fixture.setPlaytime(appID: "413150", minutes: 90, lastPlayed: .now)
 let steam = fixture.steam
 ```
 
