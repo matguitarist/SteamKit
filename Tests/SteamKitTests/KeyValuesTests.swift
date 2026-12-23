@@ -47,6 +47,27 @@ struct KeyValuesTests {
         #expect(vdf["root"]?.pairs.count == 2)
     }
 
+    @Test func skipsCompoundConditionsWithSpaces() {
+        let vdf = KeyValues.parse("""
+        "Config"
+        {
+            "unix"      "yes" [$OSX || $LINUX]
+            "desktop"   "1"   [$WIN32 && !$X360]
+            "tight"     "2"[$OSX || $LINUX]
+            "bare"      3[$OSX && $LINUX]
+            "unclosed"  "4" [$OSX ||
+            "after"     "5"
+        }
+        """)
+        #expect(vdf["Config"]?["unix"]?.string == "yes")
+        #expect(vdf["Config"]?["desktop"]?.string == "1")
+        #expect(vdf["Config"]?["tight"]?.string == "2")
+        #expect(vdf["Config"]?["bare"]?.string == "3")
+        #expect(vdf["Config"]?["unclosed"]?.string == "4")
+        #expect(vdf["Config"]?["after"]?.string == "5")
+        #expect(vdf["Config"]?.pairs.count == 6)
+    }
+
     @Test func survivesBrokenFiles() {
         // Cut short inside a block, inside a string, after a key.
         #expect(KeyValues.parse(#""a" { "b" "c" "d" {"#)["a"]?["b"]?.string == "c")

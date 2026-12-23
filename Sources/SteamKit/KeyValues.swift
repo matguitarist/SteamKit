@@ -59,7 +59,13 @@ public indirect enum KeyValues: Sendable, Equatable {
 
     /// The whole text as one block.
     public static func parse(_ text: String) -> KeyValues {
-        var parser = Parser(scalars: Array(text.unicodeScalars))
+        var parser = Parser(bytes: Array(text.utf8))
+        return .block(parser.block(depth: 0))
+    }
+
+    /// Raw file bytes as one block; bytes that aren't UTF-8 become U+FFFD.
+    public static func parse(_ data: Data) -> KeyValues {
+        var parser = Parser(bytes: Array(data))
         return .block(parser.block(depth: 0))
     }
 
@@ -67,7 +73,7 @@ public indirect enum KeyValues: Sendable, Equatable {
     /// U+FFFD rather than losing the file.
     public static func read(_ url: URL) -> KeyValues? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return parse(String(decoding: data, as: UTF8.self))
+        return parse(data)
     }
 
     // MARK: - Writing
@@ -115,7 +121,7 @@ public indirect enum KeyValues: Sendable, Equatable {
     private struct Parser {
         enum Token { case text(String), open, close }
 
-        let scalars: [Unicode.Scalar]
+        let bytes: [UInt8]
         var index = 0
 
         /// Deeper blocks than this are read as empty, so a hostile file can't exhaust the stack.
@@ -166,68 +172,91 @@ public indirect enum KeyValues: Sendable, Equatable {
         }
 
         mutating func next() -> Token? {
-            while index < scalars.count {
-                let scalar = scalars[index]
-                if scalar.properties.isWhitespace || scalar == "\u{FEFF}" {
+            while index < bytes.count {
+                let byte = bytes[index]
+                if Self.isWhitespace(byte) {
                     index += 1
-                } else if scalar == "/", index + 1 < scalars.count, scalars[index + 1] == "/" {
-                    while index < scalars.count, scalars[index] != "\n" { index += 1 }
-                } else if scalar == "{" {
+                } else if byte == 0xEF, index + 2 < bytes.count, bytes[index + 1] == 0xBB, bytes[index + 2] == 0xBF {
+                    // UTF-8 BOM (U+FEFF)
+                    index += 3
+                } else if byte == 0x2F, index + 1 < bytes.count, bytes[index + 1] == 0x2F {
+                    // // comment
+                    index += 2
+                    while index < bytes.count, bytes[index] != 0x0A { index += 1 }
+                } else if byte == 0x7B { // {
                     index += 1
                     return .open
-                } else if scalar == "}" {
+                } else if byte == 0x7D { // }
                     index += 1
                     return .close
-                } else if scalar == "\"" {
+                } else if byte == 0x22 { // "
                     return .text(quoted())
+                } else if byte == 0x5B { // [
+                    // Conditions such as [$OSX] or [$OSX || $LINUX] belong to the pair before them;
+                    // consume from '[' through ']' (stopping on newline if unclosed) as one token.
+                    index += 1
+                    while index < bytes.count, bytes[index] != 0x5D, bytes[index] != 0x0A, bytes[index] != 0x0D {
+                        index += 1
+                    }
+                    if index < bytes.count, bytes[index] == 0x5D {
+                        index += 1
+                    }
                 } else {
-                    let word = bare()
-                    // A condition such as [$OSX] or [!$WIN32] belongs to the pair before it.
-                    if word.hasPrefix("["), word.hasSuffix("]") { continue }
-                    return .text(word)
+                    return .text(bare())
                 }
             }
             return nil
+        }
+
+        private static func isWhitespace(_ byte: UInt8) -> Bool {
+            byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D || byte == 0x0B || byte == 0x0C
         }
 
         /// A quoted string; \n, \t, \r, \\ and \" are escapes, and any other backslash is kept
         /// as it is (a Windows path written without escapes keeps its backslashes).
         mutating func quoted() -> String {
             index += 1
-            var text = String.UnicodeScalarView()
-            while index < scalars.count, scalars[index] != "\"" {
-                if scalars[index] == "\\", index + 1 < scalars.count {
-                    let escape = scalars[index + 1]
-                    switch escape {
-                    case "n": text.append("\n")
-                    case "t": text.append("\t")
-                    case "r": text.append("\r")
-                    case "\\", "\"": text.append(escape)
+            let start = index
+            var escaped: [UInt8]?
+            while index < bytes.count, bytes[index] != 0x22 {
+                let byte = bytes[index]
+                if byte == 0x5C, index + 1 < bytes.count {
+                    if escaped == nil { escaped = Array(bytes[start..<index]) }
+                    let next = bytes[index + 1]
+                    switch next {
+                    case 0x6E: escaped?.append(0x0A) // \n
+                    case 0x74: escaped?.append(0x09) // \t
+                    case 0x72: escaped?.append(0x0D) // \r
+                    case 0x5C, 0x22: escaped?.append(next) // \\ or \"
                     default:
-                        text.append("\\")
-                        text.append(escape)
+                        escaped?.append(0x5C)
+                        escaped?.append(next)
                     }
                     index += 2
                 } else {
-                    text.append(scalars[index])
+                    escaped?.append(byte)
                     index += 1
                 }
             }
-            index += 1 // the closing quote, or past the end
-            return String(text)
+            let result = if let escaped {
+                String(decoding: escaped, as: UTF8.self)
+            } else {
+                String(decoding: bytes[start..<index], as: UTF8.self)
+            }
+            if index < bytes.count { index += 1 } // the closing quote
+            return result
         }
 
-        /// An unquoted word, up to white space, a brace or a quote.
+        /// An unquoted word, up to white space, a brace, a quote, a condition, or a comment.
         mutating func bare() -> String {
-            var text = String.UnicodeScalarView()
-            while index < scalars.count {
-                let scalar = scalars[index]
-                if scalar.properties.isWhitespace || scalar == "{" || scalar == "}" || scalar == "\"" { break }
-                if scalar == "/", index + 1 < scalars.count, scalars[index + 1] == "/" { break }
-                text.append(scalar)
+            let start = index
+            while index < bytes.count {
+                let byte = bytes[index]
+                if Self.isWhitespace(byte) || byte == 0x7B || byte == 0x7D || byte == 0x22 || byte == 0x5B { break }
+                if byte == 0x2F, index + 1 < bytes.count, bytes[index + 1] == 0x2F { break }
                 index += 1
             }
-            return String(text)
+            return String(decoding: bytes[start..<index], as: UTF8.self)
         }
     }
 }

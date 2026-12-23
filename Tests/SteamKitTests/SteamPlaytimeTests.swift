@@ -18,6 +18,21 @@ struct SteamPlaytimeTests {
         #expect(plays["367520"]?.seconds == 180_000.0)
     }
 
+    @Test func readsTwoWeekPlaytime() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        try fake.fixture.setPlaytime(appID: "367520", minutes: 3_000, lastPlayed: day, playtimeTwoWeeks: 120)
+        try fake.fixture.setPlaytime(appID: "413150", minutes: 45, lastPlayed: day, steamID: second)
+        try fake.fixture.setPlaytime(appID: "413150", minutes: 20, lastPlayed: day, playtimeTwoWeeks: 15)
+        // Unlisted user fallback merges Playtime2wks across accounts.
+        #expect(fake.steam.playtimes()["367520"] == SteamPlaytime(minutes: 3_000, lastPlayed: day, playtimeTwoWeeks: 120))
+        #expect(fake.steam.playtimes()["413150"] == SteamPlaytime(minutes: 45, lastPlayed: day, playtimeTwoWeeks: 15))
+        try fake.fixture.signIn()
+        #expect(fake.steam.playtimes()["367520"]?.playtimeTwoWeeks == 120)
+        #expect(fake.steam.playtimes()["413150"]?.playtimeTwoWeeks == 15)
+    }
+
     @Test func theAccountSignedInLastCountsNotTheOthers() throws {
         let fake = try FakeSteam()
         defer { fake.scratch.clean() }

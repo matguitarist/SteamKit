@@ -89,6 +89,31 @@ struct SteamLibraryTests {
         }
         #expect(steam.libraries().map(\.folder.lastPathComponent) == ["Steam", "Games"])
     }
+
+    @Test func deduplicatesSymlinkedAndCaseDifferentLibrariesAndPreservesLabel() throws {
+        let scratch = try Scratch()
+        defer { scratch.clean() }
+        try scratch.folder("Steam/steamapps")
+        try scratch.folder("Drive/SteamLibrary/steamapps")
+        try FileManager.default.createSymbolicLink(
+            at: scratch.url("DriveLink"),
+            withDestinationURL: scratch.url("Drive/SteamLibrary")
+        )
+        let drivePath = scratch.url("Drive/SteamLibrary").path(percentEncoded: false)
+        let linkPath = scratch.url("DriveLink").path(percentEncoded: false)
+        let upperPath = drivePath.replacingOccurrences(of: "SteamLibrary", with: "STEAMLIBRARY")
+        try scratch.write("Steam/steamapps/libraryfolders.vdf", """
+        "libraryfolders"
+        {
+            "1" { "path" "\(linkPath)" "label" "" "apps" { "413150" "100" } }
+            "2" { "path" "\(upperPath)" "label" "External" "apps" { "367520" "200" } }
+        }
+        """)
+        let libraries = Steam(root: scratch.url("Steam")).libraries()
+        #expect(libraries.count == 2)
+        #expect(libraries[1].label == "External")
+        #expect(libraries[1].apps == ["413150": 100, "367520": 200])
+    }
 }
 
 struct SteamAppTests {
@@ -148,9 +173,28 @@ struct SteamAppTests {
     @Test func knowsSteamsOwnTools() {
         func app(_ id: String, _ name: String) -> SteamApp { SteamApp(id: id, name: name, installDir: name, library: URL(fileURLWithPath: "/")) }
         #expect(app("228980", "Steamworks Common Redistributables").isSteamTool)
-        #expect(app("1", "Proton 9.0").isSteamTool)
+        #expect(app("2805730", "Custom Name").isSteamTool) // Proton 9.0
+        #expect(app("2348590", "Custom Name").isSteamTool) // Proton 8.0
+        #expect(app("1493710", "Custom Name").isSteamTool) // Proton Experimental
+        #expect(app("250820", "Custom Name").isSteamTool)  // SteamVR
         #expect(app("1628350", "Steam Linux Runtime 3.0 (sniper)").isSteamTool)
+        #expect(app("1", "Proton 9.0").isSteamTool)
         #expect(!app("367520", "Hollow Knight").isSteamTool)
+    }
+
+    @Test func rejectsPathTraversalAndNonASCIIDigitsInAppID() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        let library = URL(fileURLWithPath: "/L")
+        #expect(SteamApp(manifest: #""AppState" { "appid" "../evil" "installdir" "X" }"#, library: library) == nil)
+        #expect(SteamApp(manifest: #""AppState" { "appid" "a/b" "installdir" "X" }"#, library: library) == nil)
+        #expect(SteamApp(manifest: #""AppState" { "appid" "a\\b" "installdir" "X" }"#, library: library) == nil)
+        #expect(SteamApp(manifest: #""AppState" { "appid" "٣٦٧٥٢٠" "installdir" "X" }"#, library: library) == nil)
+        #expect(fake.steam.app(id: "../etc/passwd") == nil)
+        #expect(fake.steam.app(id: "413150/..") == nil)
+        #expect(fake.steam.app(id: "413150\\bad") == nil)
+        #expect(fake.steam.app(id: "٣٦٧٥٢٠") == nil)
+        #expect(fake.steam.app(id: "") == nil)
     }
 }
 
@@ -254,7 +298,12 @@ struct InstalledGamesTests {
             #expect(scan.app(installDir: dir) == steam.app(installDir: dir))
             #expect(scan.installFolder(named: dir) == steam.installFolder(named: dir))
         }
-        // A game installed after the scan is in the next one only.
+        let stardewFolder = fake.drive.appending(path: "steamapps/common/Stardew Valley/Contents/MacOS", directoryHint: .isDirectory)
+        #expect(scan.app(containing: stardewFolder)?.id == "413150")
+        #expect(scan.app(containing: fake.root) == nil)
+        // A game installed after the scan is in the next one only, and cached lookups survive manifest removal.
+        try FileManager.default.removeItem(at: fake.drive.appending(path: "steamapps/appmanifest_413150.acf"))
+        #expect(scan.app(containing: stardewFolder)?.id == "413150")
         try fake.fixture.install(appID: "1569580", name: "Blue Prince")
         #expect(scan.app(id: "1569580") == nil)
         #expect(steam.scan().app(id: "1569580")?.name == "Blue Prince")
@@ -328,16 +377,70 @@ struct InstalledGamesTests {
         // The folder is the app (Stardew Valley).
         try scratch.folder("Stardew/Contents/MacOS")
         #expect(SteamApp.macApp(in: scratch.url("Stardew")) == scratch.url("Stardew"))
-        // Top level wins over deeper, first by name.
-        try scratch.folder("Game/B.app/Contents")
-        try scratch.folder("Game/A.app/Contents")
-        try scratch.folder("Game/Deep/Z.app/Contents")
+        // Top level wins over deeper, first by name; bundles must be directories with Contents/MacOS.
+        try scratch.write("Game/0Fake.app", "not a dir")
+        try scratch.folder("Game/0Incomplete.app/Contents")
+        try scratch.folder("Game/B.app/Contents/MacOS")
+        try scratch.folder("Game/A.app/Contents/MacOS")
+        try scratch.folder("Game/Deep/Z.app/Contents/MacOS")
         #expect(SteamApp.macApp(in: scratch.url("Game"))?.lastPathComponent == "A.app")
+        // Helper bundles are deprioritized even if shallower or alphabetically earlier.
+        try scratch.folder("Helpers/ACrashReporter.app/Contents/MacOS")
+        try scratch.folder("Helpers/BUpdater.app/Contents/MacOS")
+        try scratch.folder("Helpers/sub/Game.app/Contents/MacOS")
+        #expect(SteamApp.macApp(in: scratch.url("Helpers"))?.lastPathComponent == "Game.app")
+        // Helper bundle is still returned when no other .app exists.
+        try scratch.folder("OnlyHelper/GameLauncher.app/Contents/MacOS")
+        #expect(SteamApp.macApp(in: scratch.url("OnlyHelper"))?.lastPathComponent == "GameLauncher.app")
+        // Symlinks are never followed during BFS.
+        try scratch.folder("Target/Evil.app/Contents/MacOS")
+        try scratch.folder("Symlinked")
+        try FileManager.default.createSymbolicLink(
+            at: scratch.url("Symlinked/ASymlink.app"),
+            withDestinationURL: scratch.url("Target/Evil.app")
+        )
+        try FileManager.default.createSymbolicLink(
+            at: scratch.url("Symlinked/SubLink"),
+            withDestinationURL: scratch.url("Target")
+        )
+        #expect(SteamApp.macApp(in: scratch.url("Symlinked")) == nil)
         // Up to three folders down.
-        try scratch.folder("Nested/one/two/Game.app/Contents")
+        try scratch.folder("Nested/one/two/Game.app/Contents/MacOS")
         #expect(SteamApp.macApp(in: scratch.url("Nested"))?.lastPathComponent == "Game.app")
-        try scratch.folder("TooDeep/a/b/c/Game.app/Contents")
+        try scratch.folder("TooDeep/a/b/c/Game.app/Contents/MacOS")
         #expect(SteamApp.macApp(in: scratch.url("TooDeep")) == nil)
+    }
+
+    @Test func readsLibraryCacheAssetsAndCloudSavesFolder() throws {
+        let fake = try FakeSteam()
+        defer { fake.scratch.clean() }
+        // Flat layout + blur ignored
+        try fake.scratch.write("Steam/appcache/librarycache/413150_library_600x900.jpg", "cover1x")
+        try fake.scratch.write("Steam/appcache/librarycache/413150_library_hero_blur.jpg", "blur")
+        try fake.scratch.write("Steam/appcache/librarycache/413150_library_hero.jpg", "hero")
+        try fake.scratch.write("Steam/appcache/librarycache/413150_logo.png", "logo")
+        try fake.scratch.write("Steam/appcache/librarycache/413150_header.jpg", "header")
+        let flat = fake.steam.libraryCacheAssets(for: "413150")
+        #expect(flat.cover?.lastPathComponent == "413150_library_600x900.jpg")
+        #expect(flat.hero?.lastPathComponent == "413150_library_hero.jpg")
+        #expect(flat.logo?.lastPathComponent == "413150_logo.png")
+        #expect(flat.header?.lastPathComponent == "413150_header.jpg")
+
+        // Subfolder layout + _2x preferred over 1x
+        try fake.scratch.write("Steam/appcache/librarycache/413150/hash123/library_600x900_2x.jpg", "cover2x")
+        let upgraded = fake.steam.libraryCacheAssets(for: "413150")
+        #expect(upgraded.cover?.lastPathComponent == "library_600x900_2x.jpg")
+        #expect(fake.steam.libraryCacheAssets(for: "../evil") == SteamStore.Assets())
+
+        // Cloud saves folder
+        try fake.fixture.signIn(steamID: "76561198000000001")
+        #expect(fake.steam.cloudSavesFolder(for: "413150") == nil)
+        let accountID = try #require(SteamUser(id: "76561198000000001").accountID)
+        try fake.scratch.folder("Steam/userdata/\(accountID)/413150/remote")
+        let user = try #require(fake.steam.users().first)
+        #expect(fake.steam.cloudSavesFolder(for: "413150")?.lastPathComponent == "remote")
+        #expect(fake.steam.cloudSavesFolder(for: "413150", user: user) == fake.steam.cloudSavesFolder(for: "413150", accountID: accountID))
+        #expect(fake.steam.cloudSavesFolder(for: "../evil") == nil)
     }
 }
 
@@ -365,6 +468,18 @@ struct SteamUserTests {
         try fake.fixture.signIn(remembersPassword: false)
         #expect(!fake.steam.isSignedIn)
         try fake.fixture.signIn(steamID: "76561198000000002")
+        #expect(fake.steam.isSignedIn)
+        // Most recent user has remembersPassword = false -> not signed in even if older user remembers.
+        try fake.fixture.signIn(steamID: "76561198000000003", remembersPassword: false)
+        #expect(!fake.steam.isSignedIn)
+        // When no user has MostRecent = 1, fall back to any remembered user.
+        try fake.scratch.write("Steam/config/loginusers.vdf", """
+        "users"
+        {
+            "76561198000000002" { "AccountName" "two" "RememberPassword" "1" "MostRecent" "0" }
+            "76561198000000003" { "AccountName" "three" "RememberPassword" "0" "MostRecent" "0" }
+        }
+        """)
         #expect(fake.steam.isSignedIn)
         try fake.fixture.signOut()
         #expect(!fake.steam.isSignedIn)
@@ -410,5 +525,11 @@ struct SteamLinkTests {
         #expect(SteamLink.webStorePage(appID: "367520")?.absoluteString == "https://store.steampowered.com/app/367520/")
         #expect(SteamLink.webStorePage(appID: "abc") == nil)
         #expect(SteamLink.webStorePage(appID: "") == nil)
+        #expect(SteamLink.webStorePage(appID: "٣٦٧٥٢٠") == nil)
+        // Whitespace and invalid URL characters never crash.
+        #expect(SteamLink.run(appID: "my game\n/..").absoluteString == "steam://rungameid/my%20game%0A%2F..")
+        #expect(SteamLink.libraryPage(appID: " 413150 ").absoluteString == "steam://nav/games/details/413150")
+        #expect(SteamLink.install(appID: "a b").absoluteString == "steam://install/a%20b")
+        #expect(SteamLink.storePage(appID: "").absoluteString == "steam://store/")
     }
 }

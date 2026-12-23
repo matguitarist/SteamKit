@@ -96,19 +96,83 @@ public struct SteamFixture: Sendable {
     }
 
     /// Writes what Steam counted for a game in the account's config/localconfig.vdf, keeping the other games there.
-    public func setPlaytime(appID: String, minutes: Int, lastPlayed: Date? = nil, steamID: String = "76561198000000001") throws {
+    public func setPlaytime(appID: String, minutes: Int, lastPlayed: Date? = nil, playtimeTwoWeeks: Int? = nil,
+                            steamID: String = "76561198000000001") throws {
         guard let accountID = SteamUser(id: steamID).accountID else { return }
         let file = steam.userdataFolder(accountID: accountID).appending(path: "config/localconfig.vdf")
         let path = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"]
         func set(_ value: KeyValues, _ keys: ArraySlice<String>) -> KeyValues {
             guard let key = keys.first else {
-                return value.setting(appID, to: .block([("LastPlayed", .text(String(Int(lastPlayed?.timeIntervalSince1970 ?? 0)))),
-                                                        ("Playtime", .text(String(minutes)))]))
+                var pairs: [(key: String, value: KeyValues)] = [
+                    ("LastPlayed", .text(String(Int(lastPlayed?.timeIntervalSince1970 ?? 0)))),
+                    ("Playtime", .text(String(minutes))),
+                ]
+                if let playtimeTwoWeeks {
+                    pairs.append(("Playtime2wks", .text(String(playtimeTwoWeeks))))
+                }
+                return value.setting(appID, to: .block(pairs))
             }
             return value.setting(key, to: set(value[key] ?? .block([]), keys.dropFirst()))
         }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try write(set(KeyValues.read(file) ?? .block([]), path[...]), to: file)
+    }
+
+    /// Writes binary `userdata/<accountID>/config/shortcuts.vdf` for testing non-Steam shortcuts.
+    public func setShortcuts(_ shortcuts: [SteamShortcut], steamID: String = "76561198000000001") throws {
+        guard let accountID = SteamUser(id: steamID).accountID else { return }
+        let file = steam.userdataFolder(accountID: accountID).appending(path: "config/shortcuts.vdf")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.encodeShortcuts(shortcuts).write(to: file, options: .atomic)
+    }
+
+    static func encodeShortcuts(_ shortcuts: [SteamShortcut]) -> Data {
+        var data = Data()
+        func appendCString(_ text: String) {
+            data.append(contentsOf: text.utf8)
+            data.append(0x00)
+        }
+        func appendString(_ key: String, _ value: String) {
+            data.append(0x01)
+            appendCString(key)
+            appendCString(value)
+        }
+        func appendUInt32(_ key: String, _ value: UInt32) {
+            data.append(0x02)
+            appendCString(key)
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append(0x00)
+        appendCString("shortcuts")
+        for (index, shortcut) in shortcuts.enumerated() {
+            data.append(0x00)
+            appendCString(String(index))
+            if let appID = shortcut.appID {
+                appendUInt32("appid", appID)
+            }
+            appendString("AppName", shortcut.name)
+            appendString("Exe", shortcut.exe)
+            appendString("StartDir", shortcut.startDir)
+            appendString("icon", shortcut.icon ?? "")
+            appendString("ShortcutPath", shortcut.shortcutPath ?? "")
+            appendString("LaunchOptions", shortcut.launchOptions)
+            appendUInt32("IsHidden", shortcut.isHidden ? 1 : 0)
+            appendUInt32("AllowDesktopConfig", shortcut.allowDesktopConfig ? 1 : 0)
+            appendUInt32("AllowOverlay", shortcut.allowOverlay ? 1 : 0)
+            appendUInt32("OpenVR", shortcut.openVR ? 1 : 0)
+            appendUInt32("LastPlayTime", UInt32(max(0, Int(shortcut.lastPlayed?.timeIntervalSince1970 ?? 0))))
+            data.append(0x00)
+            appendCString("tags")
+            for (tagIndex, tag) in shortcut.tags.enumerated() {
+                appendString(String(tagIndex), tag)
+            }
+            data.append(0x08) // end tags
+            data.append(0x08) // end shortcut
+        }
+        data.append(0x08) // end shortcuts
+        data.append(0x08) // end root
+        return data
     }
 
     /// Ends the connection log with a session that closed signed out.

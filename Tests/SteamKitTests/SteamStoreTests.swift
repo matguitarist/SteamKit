@@ -66,14 +66,66 @@ struct SteamStoreTests {
         #expect(SteamStore.assets(from: Data("{}".utf8)) == SteamStore.Assets())
     }
 
+    @Test func handlesSlashAndAbsoluteAssetURLFormatsAndBatching() {
+        let slashJSON = """
+        {"response":{"store_items":[{"appid":10,"assets":{
+          "asset_url_format":"/store_item_assets/steam/apps/10/${FILENAME}?t=2",
+          "library_capsule":"cap.jpg"
+        }}]}}
+        """
+        #expect(SteamStore.assets(from: Data(slashJSON.utf8)).cover?.absoluteString
+            == "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/10/cap.jpg?t=2")
+
+        let absoluteJSON = """
+        {"response":{"store_items":[
+          {"appid":10,"assets":{
+            "asset_url_format":"https://cdn.example.com/custom/10/${FILENAME}",
+            "library_capsule_2x":"cap2x.jpg","library_logo":"logo.png"
+          }},
+          {"appid":20,"assets":{
+            "asset_url_format":"steam/apps/20/${FILENAME}",
+            "header":"header.jpg"
+          }}
+        ]}}
+        """
+        let batch = SteamStore.assetsByAppID(from: Data(absoluteJSON.utf8))
+        #expect(batch["10"]?.cover?.absoluteString == "https://cdn.example.com/custom/10/cap2x.jpg")
+        #expect(batch["10"]?.logo?.absoluteString == "https://cdn.example.com/custom/10/logo.png")
+        #expect(batch["20"]?.header?.absoluteString == "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/20/header.jpg")
+    }
+
+    @Test func extractsMP4AndWebmTrailerFallbacks() throws {
+        let json = """
+        {"99":{"success":true,"data":{
+          "name":"Trailers",
+          "movies":[
+            {"id":1,"webm":{"480":"https://example.com/1_480.webm","max":"https://example.com/1_max.webm"}},
+            {"id":2,"mp4":{"480":"https://example.com/2_480.mp4","max":"https://example.com/2_max.mp4"},"highlight":true},
+            {"id":3,"hls_h264":"https://example.com/3.m3u8","mp4":{"max":"https://example.com/3_max.mp4"}}
+          ]
+        }}}
+        """
+        let details = try #require(SteamStore.details(from: Data(json.utf8), appID: "99"))
+        #expect(details.trailers.map(\.absoluteString) == [
+            "https://example.com/2_max.mp4",
+            "https://example.com/1_max.webm",
+            "https://example.com/3.m3u8",
+        ])
+    }
+
     @Test func requestURLs() {
         #expect(SteamStore.detailsURL(appID: "367520", language: "french").query()?.contains("l=french") == true)
         #expect(SteamStore.detailsURL(appID: "367520").query()?.contains("appids=367520") == true)
         let assets = SteamStore.assetsURL(appID: "367520").absoluteString
         #expect(assets.hasPrefix("https://api.steampowered.com/IStoreBrowseService/GetItems/v1?input_json="))
         #expect(assets.removingPercentEncoding?.contains(#""appid":367520"#) == true)
+        let batched = SteamStore.assetsURL(appIDs: ["367520", "413150"]).absoluteString.removingPercentEncoding ?? ""
+        #expect(batched.contains(#""appid":367520"#) && batched.contains(#""appid":413150"#))
         #expect(SteamStore.classicCoverURL(appID: "1").absoluteString.hasSuffix("/steam/apps/1/library_600x900_2x.jpg"))
         #expect(SteamStore.classicLogoURL(appID: "1").absoluteString.hasSuffix("/steam/apps/1/logo.png"))
+        // Invalid characters in appID never crash.
+        #expect(SteamStore.classicCoverURL(appID: "my game\n/..").absoluteString.contains("my%20game%0A%2F.."))
+        #expect(SteamStore.classicLogoURL(appID: "my game").absoluteString.contains("my%20game"))
     }
 
     @Test func assetsRequestIsValidJSONWhateverTheInput() throws {
@@ -140,6 +192,10 @@ struct SteamStoreTests {
         #expect(SteamStore.releaseDate("Feb 24, 2017") != nil)
         #expect(SteamStore.releaseDate("24 Feb, 2017") != nil)
         #expect(SteamStore.releaseDate("24 February, 2017") != nil)
+        #expect(SteamStore.releaseDate("2017-02-24") == Date(timeIntervalSince1970: 1_487_894_400))
+        #expect(SteamStore.releaseDate("2017-02-24T00:00:00Z") == Date(timeIntervalSince1970: 1_487_894_400))
+        #expect(SteamStore.releaseDate("24 févr. 2017") == Date(timeIntervalSince1970: 1_487_894_400))
+        #expect(SteamStore.releaseDate("24 février 2017") == Date(timeIntervalSince1970: 1_487_894_400))
         #expect(SteamStore.releaseDate("Coming soon") == nil)
         #expect(SteamStore.releaseDate("2017") == nil)
     }

@@ -43,9 +43,14 @@ public struct SteamApp: Sendable, Equatable, Identifiable {
         self.init(KeyValues.parse(text), library: library)
     }
 
+    /// Whether `id` is a non-empty string of ASCII digits (rejects path traversal and non-numeric IDs).
+    static func isValidID(_ id: String) -> Bool {
+        !id.isEmpty && id.utf8.allSatisfy { $0 >= 0x30 && $0 <= 0x39 }
+    }
+
     init?(_ file: KeyValues, library: URL) {
         guard let state = file["AppState"],
-              let id = state["appid"]?.string?.trimmingCharacters(in: .whitespaces), !id.isEmpty,
+              let id = state["appid"]?.string?.trimmingCharacters(in: .whitespaces), Self.isValidID(id),
               let installDir = state["installdir"]?.string, !installDir.isEmpty else { return nil }
         func date(_ key: String) -> Date? {
             state[key]?.int64.flatMap { $0 > 0 ? Date(timeIntervalSince1970: TimeInterval($0)) : nil }
@@ -90,8 +95,12 @@ public struct SteamApp: Sendable, Equatable, Identifiable {
         Self.toolIDs.contains(id) || Self.toolPrefixes.contains { name.hasPrefix($0) }
     }
 
-    static let toolIDs: Set<String> = ["228980", "1070560", "1391110", "1628350", "1493710", "961940", "1826330", "2180100"]
+    static let toolIDs: Set<String> = [
+        "228980", "250820", "961940", "1070560", "1391110",
+        "1493710", "1628350", "1826330", "2180100", "2348590", "2805730",
+    ]
     static let toolPrefixes = ["Steamworks", "Proton", "Steam Linux Runtime"]
+    private static let helperBundleKeywords = ["crashreporter", "updater", "launcher", "config", "uninstaller", "helper"]
 
     /// The Mac app in its install folder: the folder itself when it holds `Contents/MacOS`
     /// (Stardew Valley's does), else the shallowest `.app` up to three folders down, first by name.
@@ -101,20 +110,31 @@ public struct SteamApp: Sendable, Equatable, Identifiable {
     /// The Mac app in a folder, as `macApp()`.
     public static func macApp(in folder: URL) -> URL? {
         let fileManager = FileManager.default
-        if Steam.exists(folder.appending(path: "Contents/MacOS")) { return folder }
+        if isDirectory(folder.appending(path: "Contents/MacOS"), fileManager: fileManager) {
+            return folder
+        }
+        var firstHelper: URL?
         var level = [folder]
         for _ in 0..<3 {
             var next: [URL] = []
             for dir in level {
                 let names = ((try? fileManager.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [])
                     .filter { !$0.hasPrefix(".") }.sorted()
-                if let app = names.first(where: { $0.lowercased().hasSuffix(".app") }) {
-                    return dir.appending(path: app, directoryHint: .isDirectory)
-                }
                 for name in names {
+                    // Use .notDirectory so `path` has no trailing slash (lstat follows symlinks with a trailing /).
+                    let probe = dir.appending(path: name, directoryHint: .notDirectory)
+                    guard let attrs = try? fileManager.attributesOfItem(atPath: probe.path(percentEncoded: false)),
+                          let type = attrs[.type] as? FileAttributeType,
+                          type == .typeDirectory else { continue }
                     let url = dir.appending(path: name, directoryHint: .isDirectory)
-                    var isDirectory: ObjCBool = false
-                    if fileManager.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory), isDirectory.boolValue {
+                    if name.lowercased().hasSuffix(".app") {
+                        guard isDirectory(url.appending(path: "Contents/MacOS"), fileManager: fileManager) else { continue }
+                        if isHelperBundle(name) {
+                            if firstHelper == nil { firstHelper = url }
+                        } else {
+                            return url
+                        }
+                    } else {
                         next.append(url)
                     }
                 }
@@ -122,7 +142,17 @@ public struct SteamApp: Sendable, Equatable, Identifiable {
             if next.isEmpty { break }
             level = next
         }
-        return nil
+        return firstHelper
+    }
+
+    private static func isDirectory(_ url: URL, fileManager: FileManager) -> Bool {
+        var isDir: ObjCBool = false
+        return fileManager.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDir) && isDir.boolValue
+    }
+
+    private static func isHelperBundle(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return helperBundleKeywords.contains { lower.contains($0) }
     }
 
     /// The `steam://` link that has Steam start it.

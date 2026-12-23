@@ -4,11 +4,16 @@ import Foundation
 /// (`appdetails`) and its library pictures (`IStoreBrowseService/GetItems`). SteamKit builds the
 /// requests and reads the answers; the app fetches them its own way (DownloadKit, URLSession).
 public enum SteamStore {
+    private static let assetBaseURL = URL(string: "https://shared.akamai.steamstatic.com/store_item_assets/")
+
     /// `appdetails` for one game, in Steam's language name ("english", "french").
     public static func detailsURL(appID: String, language: String = "english") -> URL {
-        var components = URLComponents(string: "https://store.steampowered.com/api/appdetails")!
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "store.steampowered.com"
+        components.path = "/api/appdetails"
         components.queryItems = [URLQueryItem(name: "appids", value: appID), URLQueryItem(name: "l", value: language)]
-        return components.url!
+        return components.url ?? URL(filePath: "/")
     }
 
     /// `GetItems` with the assets: the library pictures, whose file names are content hashes
@@ -16,28 +21,47 @@ public enum SteamStore {
     /// the ID, language or country stays one value; an ID that isn't a number is sent as text,
     /// which the store answers with no item.
     public static func assetsURL(appID: String, language: String = "english", country: String = "US") -> URL {
-        let id = appID.trimmingCharacters(in: .whitespaces)
+        assetsURL(appIDs: [appID], language: language, country: country)
+    }
+
+    /// Batched `GetItems` for several games in one request.
+    public static func assetsURL(appIDs: [String], language: String = "english", country: String = "US") -> URL {
+        let ids: [[String: Any]] = appIDs.map { raw in
+            let id = raw.trimmingCharacters(in: .whitespaces)
+            return ["appid": UInt32(id).map { $0 as Any } ?? id]
+        }
         let object: [String: Any] = [
-            "ids": [["appid": UInt32(id).map { $0 as Any } ?? id]],
+            "ids": ids,
             "context": ["language": language, "country_code": country],
             "data_request": ["include_assets": true],
         ]
         // Strings, numbers and booleans in dictionaries and arrays always serialize.
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
         let request = String(decoding: data, as: UTF8.self)
-        var components = URLComponents(string: "https://api.steampowered.com/IStoreBrowseService/GetItems/v1")!
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.steampowered.com"
+        components.path = "/IStoreBrowseService/GetItems/v1"
         components.queryItems = [URLQueryItem(name: "input_json", value: request)]
-        return components.url!
+        return components.url ?? URL(filePath: "/")
     }
 
     /// Older games' portrait cover at its fixed address; check it exists (a HEAD request) first.
     public static func classicCoverURL(appID: String) -> URL {
-        URL(string: "https://shared.steamstatic.com/store_item_assets/steam/apps/\(appID)/library_600x900_2x.jpg")!
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "shared.steamstatic.com"
+        components.percentEncodedPath = "/store_item_assets/steam/apps/\(SteamLink.sanitizedSegment(appID))/library_600x900_2x.jpg"
+        return components.url ?? URL(filePath: "/")
     }
 
     /// Older games' logo at its fixed address; a miss downloads nothing.
     public static func classicLogoURL(appID: String) -> URL {
-        URL(string: "https://cdn.cloudflare.steamstatic.com/steam/apps/\(appID)/logo.png")!
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "cdn.cloudflare.steamstatic.com"
+        components.percentEncodedPath = "/steam/apps/\(SteamLink.sanitizedSegment(appID))/logo.png"
+        return components.url ?? URL(filePath: "/")
     }
 
     /// Steam's name for a language ("french") from a language code ("fr", "fr-CA"); "english" for
@@ -129,13 +153,37 @@ public enum SteamStore {
         details.screenshots = (game["screenshots"] as? [[String: Any]] ?? []).compactMap { ($0["path_full"] as? String).flatMap(URL.init(string:)) }
         let movies = game["movies"] as? [[String: Any]] ?? []
         let ordered = movies.filter { $0["highlight"] as? Bool == true } + movies.filter { $0["highlight"] as? Bool != true }
-        details.trailers = ordered.compactMap { ($0["hls_h264"] as? String).flatMap(URL.init(string:)) }
+        details.trailers = ordered.compactMap(Self.trailerURL(from:))
         details.categoryIDs = Set((game["categories"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? Int })
         details.metacriticScore = (game["metacritic"] as? [String: Any])?["score"] as? Int
         if let platforms = game["platforms"] as? [String: Any] {
             details.platforms = Set(platforms.compactMap { $0.value as? Bool == true ? $0.key : nil })
         }
         return details
+    }
+
+    private static func trailerURL(from movie: [String: Any]) -> URL? {
+        if let hls = movie["hls_h264"] as? String, !hls.isEmpty, let url = URL(string: hls) {
+            return url
+        }
+        for key in ["mp4", "webm"] {
+            if let direct = movie[key] as? String, !direct.isEmpty, let url = URL(string: direct) {
+                return url
+            }
+            if let variants = movie[key] as? [String: Any] {
+                for quality in ["max", "1080", "720", "480"] {
+                    if let raw = variants[quality] as? String, !raw.isEmpty, let url = URL(string: raw) {
+                        return url
+                    }
+                }
+                for quality in variants.keys.sorted() {
+                    if let raw = variants[quality] as? String, !raw.isEmpty, let url = URL(string: raw) {
+                        return url
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     /// The library pictures in `GetItems`' answer: the portrait cover, the wide hero picture
@@ -158,13 +206,41 @@ public enum SteamStore {
     public static func assets(from data: Data) -> Assets {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let item = ((root["response"] as? [String: Any])?["store_items"] as? [[String: Any]])?.first,
-              let assets = item["assets"] as? [String: Any],
-              let format = assets["asset_url_format"] as? String else { return Assets() }
+              let assets = item["assets"] as? [String: Any] else { return Assets() }
+        return parseAssets(assets)
+    }
+
+    /// Batched `GetItems`' assets keyed by app ID.
+    public static func assetsByAppID(from data: Data) -> [String: Assets] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = (root["response"] as? [String: Any])?["store_items"] as? [[String: Any]] else { return [:] }
+        var result: [String: Assets] = [:]
+        for item in items {
+            guard let id = itemAppID(item),
+                  let assets = item["assets"] as? [String: Any] else { continue }
+            result[id] = parseAssets(assets)
+        }
+        return result
+    }
+
+    private static func itemAppID(_ item: [String: Any]) -> String? {
+        if let raw = item["appid"] as? String, !raw.isEmpty { return raw }
+        if let number = item["appid"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            return String(number.uint64Value)
+        }
+        return nil
+    }
+
+    private static func parseAssets(_ assets: [String: Any]) -> Assets {
+        guard let format = assets["asset_url_format"] as? String, !format.isEmpty else { return Assets() }
         func url(_ keys: String...) -> URL? {
             for key in keys {
                 guard let name = assets[key] as? String, !name.isEmpty else { continue }
-                return URL(string: "https://shared.akamai.steamstatic.com/store_item_assets/"
-                    + format.replacingOccurrences(of: "${FILENAME}", with: name))
+                let filled = format.replacingOccurrences(of: "${FILENAME}", with: name)
+                if filled.hasPrefix("https://") || filled.hasPrefix("http://") {
+                    return URL(string: filled)
+                }
+                return URL(string: filled, relativeTo: assetBaseURL)?.absoluteURL
             }
             return nil
         }
@@ -173,7 +249,8 @@ public enum SteamStore {
     }
 
     /// A date as the store writes it for its English page ("16 Jul, 2026", "Jul 16, 2026",
-    /// "16 July, 2026"); nil for just a year, "Coming soon" or "Q3 2026".
+    /// "16 July, 2026"), French page ("16 juil. 2026", "16 juillet 2026"), or ISO ("2026-07-16");
+    /// nil for just a year, "Coming soon" or "Q3 2026".
     /// Safe from any thread; the formatters are made once.
     public static func releaseDate(_ text: String) -> Date? {
         releaseDateFormatters.date(from: text.trimmingCharacters(in: .whitespaces))
@@ -182,19 +259,42 @@ public enum SteamStore {
     private static let releaseDateFormatters = ReleaseDateFormatters()
 }
 
-/// The store's four English date formats, made once (a DateFormatter is slow to make) and used
-/// under a lock, so `releaseDate` can be called from any thread.
+/// The store's English, ISO and French date formats, made once (a DateFormatter is slow to make)
+/// and used under a lock, so `releaseDate` can be called from any thread.
 private final class ReleaseDateFormatters: @unchecked Sendable {
     private let lock = NSLock()
-    private let formatters: [DateFormatter] = ["d MMM, yyyy", "MMM d, yyyy", "d MMMM, yyyy", "MMMM d, yyyy"].map { format in
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = format
+    private let formatters: [DateFormatter] = {
+        let utc = TimeZone(identifier: "UTC")
+        func make(_ format: String, locale: String) -> DateFormatter {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: locale)
+            formatter.timeZone = utc
+            formatter.dateFormat = format
+            return formatter
+        }
+        let english = ["d MMM, yyyy", "MMM d, yyyy", "d MMMM, yyyy", "MMMM d, yyyy"].map { make($0, locale: "en_US_POSIX") }
+        let iso = [make("yyyy-MM-dd", locale: "en_US_POSIX")]
+        let french = ["d MMM yyyy", "d MMM, yyyy", "d MMMM yyyy", "d MMMM, yyyy"].map { make($0, locale: "fr_FR") }
+        return english + iso + french
+    }()
+    private let iso8601: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
         return formatter
-    }
+    }()
+    private let iso8601Fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     func date(from text: String) -> Date? {
-        lock.withLock { formatters.lazy.compactMap { $0.date(from: text) }.first }
+        guard !text.isEmpty else { return nil }
+        return lock.withLock {
+            if let match = formatters.lazy.compactMap({ $0.date(from: text) }).first {
+                return match
+            }
+            return iso8601.date(from: text) ?? iso8601Fractional.date(from: text)
+        }
     }
 }

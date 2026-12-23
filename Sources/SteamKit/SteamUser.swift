@@ -45,11 +45,19 @@ extension Steam {
         return list.filter(\.isMostRecent) + list.filter { !$0.isMostRecent }
     }
 
-    /// Steam remembers a signed-in account and its last session didn't end signed out
-    /// (logs/connection_log.txt). A game started through Steam while it waits for a sign-in never
-    /// opens, so an app asks the person to sign in first.
+    /// Steam remembers the active account (the most recent user when one is marked, or any
+    /// remembered user otherwise) and its last session didn't end signed out (logs/connection_log.txt).
+    /// A game started through Steam while it waits for a sign-in never opens, so an app asks the
+    /// person to sign in first.
     public var isSignedIn: Bool {
-        guard users().contains(where: \.remembersPassword) else { return false }
+        let allUsers = users()
+        let remembered: Bool
+        if let mostRecent = allUsers.first(where: \.isMostRecent) {
+            remembered = mostRecent.remembersPassword
+        } else {
+            remembered = allUsers.contains(where: \.remembersPassword)
+        }
+        guard remembered else { return false }
         let log = Self.tail(of: root.appending(path: "logs/connection_log.txt"), bytes: Self.connectionLogTail)
         return !(log.map(Self.lastSessionSignedOut) ?? false)
     }

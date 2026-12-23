@@ -37,8 +37,11 @@ public struct Steam: Sendable {
     public func libraries() -> [SteamLibrary] {
         var libraries: [SteamLibrary] = []
         func add(_ folder: URL, label: String = "", apps: [String: Int64] = [:]) {
-            let key = folder.standardizedFileURL.path
-            if let index = libraries.firstIndex(where: { $0.folder.standardizedFileURL.path == key }) {
+            let key = Self.libraryKey(for: folder)
+            if let index = libraries.firstIndex(where: { Self.libraryKey(for: $0.folder) == key }) {
+                if libraries[index].label.isEmpty, !label.isEmpty {
+                    libraries[index].label = label
+                }
                 libraries[index].apps.merge(apps) { old, _ in old }
             } else {
                 libraries.append(SteamLibrary(folder: folder, label: label, apps: apps))
@@ -60,11 +63,23 @@ public struct Steam: Sendable {
                 }
             }
         }
-        let rootKey = root.standardizedFileURL.path
-        if !libraries.contains(where: { $0.folder.standardizedFileURL.path == rootKey }), isInstalled {
+        let rootKey = Self.libraryKey(for: root)
+        if !libraries.contains(where: { Self.libraryKey(for: $0.folder) == rootKey }), isInstalled {
             libraries.insert(SteamLibrary(folder: root, label: "", apps: [:]), at: 0)
         }
         return libraries
+    }
+
+    /// Canonical library key: resolves symlinks and normalizes case on case-insensitive volumes.
+    static func libraryKey(for url: URL) -> String {
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let path = resolved.path(percentEncoded: false)
+        var probe = resolved
+        while !exists(probe), probe.path(percentEncoded: false) != "/" {
+            probe.deleteLastPathComponent()
+        }
+        let isCaseSensitive = (try? probe.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) ?? false
+        return isCaseSensitive ? path : path.lowercased()
     }
 
     // MARK: - Installed apps
@@ -86,6 +101,7 @@ public struct Steam: Sendable {
 
     /// The app with this ID, if a connected library has its manifest (in any state).
     public func app(id: String) -> SteamApp? {
+        guard SteamApp.isValidID(id) else { return nil }
         for library in libraries() where library.isReachable {
             if let app = SteamApp.read(library.steamapps.appending(path: "appmanifest_\(id).acf"), library: library.folder) {
                 return app
@@ -116,9 +132,9 @@ public struct Steam: Sendable {
     /// in one of this Steam's connected libraries (`libraries()`, so `mapPath` applies), ignoring
     /// case. Nil when the folder isn't inside one of them or no manifest there names it.
     public func app(containing folder: URL) -> SteamApp? {
-        let parts = folder.standardizedFileURL.pathComponents
+        let parts = folder.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         for library in libraries() where library.isReachable {
-            let common = library.common.standardizedFileURL.pathComponents
+            let common = library.common.standardizedFileURL.resolvingSymlinksInPath().pathComponents
             guard parts.count > common.count,
                   zip(common, parts).allSatisfy({ $0.caseInsensitiveCompare($1) == .orderedSame }) else { continue }
             let installDir = parts[common.count]
@@ -134,13 +150,116 @@ public struct Steam: Sendable {
     /// `Steam(root:mapPath:).app(containing:)`, which only answers for Steam's own libraries. Nil when
     /// the folder isn't under `steamapps/common/<folder>` or nothing there names it.
     public static func app(containing folder: URL) -> SteamApp? {
-        let parts = folder.standardizedFileURL.pathComponents
+        let parts = folder.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         guard let at = parts.lastIndex(where: { $0.caseInsensitiveCompare("steamapps") == .orderedSame }),
               at + 2 < parts.count, parts[at + 1].caseInsensitiveCompare("common") == .orderedSame else { return nil }
         let installDir = parts[at + 2]
         let library = URL(fileURLWithPath: NSString.path(withComponents: Array(parts[..<at])), isDirectory: true)
         return SteamLibrary(folder: library, label: "", apps: [:]).manifests()
             .first { $0.installDir.caseInsensitiveCompare(installDir) == .orderedSame }
+    }
+
+    // MARK: - Offline cache and Cloud saves
+
+    /// Offline artwork cached by the Steam client in `appcache/librarycache/` (both flat
+    /// `<appID>_*.jpg` files and the `<appID>/` subfolder layout), preferring `_2x` assets and
+    /// skipping `_blur` backgrounds.
+    public func libraryCacheAssets(for appID: String) -> SteamStore.Assets {
+        guard SteamApp.isValidID(appID) else { return SteamStore.Assets() }
+        let fileManager = FileManager.default
+        let cacheDir = root.appending(path: "appcache/librarycache", directoryHint: .isDirectory)
+
+        var bestCover: (rank: Int, url: URL)?
+        var bestHero: (rank: Int, url: URL)?
+        var bestLogo: (rank: Int, url: URL)?
+        var bestHeader: (rank: Int, url: URL)?
+
+        func consider(stem: String, url: URL) {
+            let lower = stem.lowercased()
+            guard !lower.contains("blur") else { return }
+            let is2x = lower.hasSuffix("_2x")
+            let rank = is2x ? 2 : 1
+            let base = is2x ? String(lower.dropLast(3)) : lower
+
+            if base == "library_600x900" || base == "library_capsule" {
+                let score = rank * 10 + (base == "library_600x900" ? 2 : 1)
+                if bestCover == nil || score > bestCover!.rank { bestCover = (score, url) }
+            } else if base == "library_hero" {
+                if bestHero == nil || rank > bestHero!.rank { bestHero = (rank, url) }
+            } else if base == "logo" || base == "library_logo" {
+                let score = rank * 10 + (base == "logo" ? 2 : 1)
+                if bestLogo == nil || score > bestLogo!.rank { bestLogo = (score, url) }
+            } else if base == "header" {
+                if bestHeader == nil || rank > bestHeader!.rank { bestHeader = (rank, url) }
+            }
+        }
+
+        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp"]
+        func scanFlat() {
+            let prefix = "\(appID)_"
+            let names = ((try? fileManager.contentsOfDirectory(atPath: cacheDir.path(percentEncoded: false))) ?? []).sorted()
+            for name in names where name.hasPrefix(prefix) {
+                let url = cacheDir.appending(path: name)
+                let ext = url.pathExtension.lowercased()
+                guard imageExtensions.contains(ext) else { continue }
+                let fileStem = url.deletingPathExtension().lastPathComponent
+                consider(stem: String(fileStem.dropFirst(prefix.count)), url: url)
+            }
+        }
+
+        func scanSubfolder(_ dir: URL, depth: Int) {
+            let names = ((try? fileManager.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? [])
+                .filter { !$0.hasPrefix(".") }.sorted()
+            for name in names {
+                let url = dir.appending(path: name)
+                guard let attrs = try? fileManager.attributesOfItem(atPath: url.path(percentEncoded: false)),
+                      let type = attrs[.type] as? FileAttributeType else { continue }
+                if type == .typeRegular {
+                    guard imageExtensions.contains(url.pathExtension.lowercased()) else { continue }
+                    consider(stem: url.deletingPathExtension().lastPathComponent, url: url)
+                } else if type == .typeDirectory, depth == 0 {
+                    scanSubfolder(url, depth: 1)
+                }
+            }
+        }
+
+        scanFlat()
+        let appDir = cacheDir.appending(path: appID, directoryHint: .isDirectory)
+        if Self.exists(appDir) {
+            scanSubfolder(appDir, depth: 0)
+        }
+
+        return SteamStore.Assets(
+            cover: bestCover?.url,
+            hero: bestHero?.url,
+            logo: bestLogo?.url,
+            header: bestHeader?.url
+        )
+    }
+
+    /// The Steam Cloud save folder (`userdata/<accountID>/<appID>/remote`) for `user` (or the most
+    /// recent user when `user` is nil), if it exists on disk.
+    public func cloudSavesFolder(for appID: String, user: SteamUser? = nil) -> URL? {
+        guard SteamApp.isValidID(appID) else { return nil }
+        if let user {
+            guard let accountID = user.accountID else { return nil }
+            return cloudSavesFolder(for: appID, accountID: accountID)
+        }
+        if let accountID = users().first?.accountID {
+            return cloudSavesFolder(for: appID, accountID: accountID)
+        }
+        for folder in userdataFolders() {
+            let remote = folder.appending(path: "\(appID)/remote", directoryHint: .isDirectory)
+            if Self.exists(remote) { return remote }
+        }
+        return nil
+    }
+
+    /// The Steam Cloud save folder (`userdata/<accountID>/<appID>/remote`), if it exists on disk.
+    public func cloudSavesFolder(for appID: String, accountID: UInt32) -> URL? {
+        guard SteamApp.isValidID(appID) else { return nil }
+        let remote = userdataFolder(accountID: accountID).appending(path: "\(appID)/remote", directoryHint: .isDirectory)
+        return Self.exists(remote) ? remote : nil
     }
 
     static func exists(_ url: URL) -> Bool {
@@ -159,20 +278,39 @@ public struct SteamScan: Sendable {
     /// Every app with a manifest in a connected library, each once (the first library wins), by name.
     public let apps: [SteamApp]
     private let byID: [String: SteamApp]
+    private let byInstallDir: [String: SteamApp]
+    private let libraryLookups: [(commonParts: [String], byInstallDir: [String: SteamApp])]
 
     /// Reads the manifests of `libraries` that are connected.
     public init(libraries: [SteamLibrary]) {
         self.libraries = libraries
         connectedLibraries = libraries.filter(\.isReachable)
         var byID: [String: SteamApp] = [:]
+        var byInstallDir: [String: SteamApp] = [:]
+        var libraryLookups: [(commonParts: [String], byInstallDir: [String: SteamApp])] = []
         var apps: [SteamApp] = []
         for library in connectedLibraries {
-            for app in library.manifests() where byID[app.id] == nil {
-                byID[app.id] = app
-                apps.append(app)
+            let manifests = library.manifests()
+            var perLibraryDirs: [String: SteamApp] = [:]
+            for app in manifests {
+                let dirKey = app.installDir.lowercased()
+                if perLibraryDirs[dirKey] == nil {
+                    perLibraryDirs[dirKey] = app
+                }
+                if byID[app.id] == nil {
+                    byID[app.id] = app
+                    if byInstallDir[dirKey] == nil {
+                        byInstallDir[dirKey] = app
+                    }
+                    apps.append(app)
+                }
             }
+            let commonParts = library.common.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+            libraryLookups.append((commonParts: commonParts, byInstallDir: perLibraryDirs))
         }
         self.byID = byID
+        self.byInstallDir = byInstallDir
+        self.libraryLookups = libraryLookups
         self.apps = apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -182,9 +320,23 @@ public struct SteamScan: Sendable {
     /// The app with this ID, in any state.
     public func app(id: String) -> SteamApp? { byID[id] }
 
-    /// The app installed in `steamapps/common/<installDir>`, ignoring case.
+    /// The app installed in `steamapps/common/<installDir>`, ignoring case, in O(1).
     public func app(installDir: String) -> SteamApp? {
-        apps.first { $0.installDir.caseInsensitiveCompare(installDir) == .orderedSame }
+        byInstallDir[installDir.lowercased()]
+    }
+
+    /// The app whose install folder holds `folder`, answered from cached scan data.
+    public func app(containing folder: URL) -> SteamApp? {
+        let parts = folder.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        for entry in libraryLookups {
+            guard parts.count > entry.commonParts.count,
+                  zip(entry.commonParts, parts).allSatisfy({ $0.caseInsensitiveCompare($1) == .orderedSame }) else { continue }
+            let installDir = parts[entry.commonParts.count].lowercased()
+            if let app = entry.byInstallDir[installDir] {
+                return app
+            }
+        }
+        return nil
     }
 
     /// The install folder of an app, when its manifest was read and its folder is there now.
